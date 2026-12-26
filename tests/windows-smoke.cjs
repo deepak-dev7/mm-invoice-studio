@@ -121,6 +121,7 @@ async function workflow(){
   await page.getByRole('status').getByText('Draft deleted.').waitFor()
   assert.equal((await run('load')).invoices.filter(i=>!i.number).length,0)
   const copy=await run('save',{...issued,id:undefined,version:undefined,number:undefined,dc:'DC-41',items:Array.from({length:45},(_,n)=>({...issued.items[0],name:'Item '+(n+1),description:('Long description of machining steps and inspection requirements. ').repeat(7)}))},'issue')
+  assert.equal(copy.number,54)
   await saveTo(longPdf,'pdf',copy.id)
   await app.close();app=undefined
   if(installed&&process.env.INVOICE_STUDIO_TEST_SETUP){

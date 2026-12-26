@@ -92,7 +92,7 @@ test('manual invoice numbers, uniqueness, and reservations after correction',()=
   } finally {store.db.close()}
 })
 
-test('delete drafts and issued invoices while retaining used numbers',()=>{
+test('delete drafts and issued invoices and release deleted numbers',()=>{
   const store=new Store(':memory:')
   try {
     const draft=store.save(input,'draft')
@@ -110,8 +110,10 @@ test('delete drafts and issued invoices while retaining used numbers',()=>{
     assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM payments WHERE invoice_id=?').get(issued.id).n,0)
     const retained=store.db.prepare('SELECT data FROM revisions WHERE invoice_id=? ORDER BY id').all(issued.id)
     assert.deepEqual(retained.map(row=>JSON.parse(row.data)),[{number:40},{number:42}])
+    assert.equal(store.settings().next,42)
+    assert.equal(store.save(input,'issue').number,42)
+    assert.equal(store.save({...input,numberText:'40'},'issue').number,40)
     for(const numberText of ['40','42'])assert.throws(()=>store.save({...input,numberText},'issue'),/already been used/)
-    assert.equal(store.save(input,'issue').number,43)
   } finally {store.db.close()}
 })
 
@@ -143,5 +145,20 @@ test('non-taxable invoices retain item rates without charging GST',()=>{
     assert.doesNotMatch(invoiceHtml(saved,defaults),/CGST|SGST|IGST|GST 18%/)
     assert.throws(()=>store.save({...input,nonTaxable:'true'},'issue'),/Invalid tax treatment/)
     assert.equal(store.save(input,'issue').total,29537)
+  } finally {store.db.close()}
+})
+
+test('an invoice number deleted by an earlier build can be reissued',()=>{
+  const store=new Store(':memory:')
+  try{
+    const issued=store.save({...input,numberText:'41'},'issue')
+    const next=store.settings()
+    store.remove(issued.id,issued.version)
+    store.db.prepare("UPDATE revisions SET reason='Number retained after deletion' WHERE invoice_id=?").run(issued.id)
+    store.saveSettings(next)
+    assert.equal(store.settings().next,42)
+    assert.equal(store.save({...input,numberText:'41'},'issue').number,41)
+    assert.throws(()=>store.save({...input,numberText:'41'},'issue'),/already been used/)
+    assert.equal(store.save(input,'issue').number,42)
   } finally {store.db.close()}
 })

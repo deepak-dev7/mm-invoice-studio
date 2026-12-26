@@ -83,7 +83,8 @@ export class Store {
     if(s.logo&&!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(s.logo)) throw Error('Choose a PNG, JPEG or WebP logo.')
     this.tx(()=>{
       const last=Number(this.db.prepare(`SELECT COALESCE(MAX(n),0) AS n FROM (
-        SELECT number AS n FROM invoices UNION ALL SELECT json_extract(data,'$.number') AS n FROM revisions
+        SELECT number AS n FROM invoices UNION ALL
+        SELECT json_extract(r.data,'$.number') AS n FROM revisions r JOIN invoices i ON i.id=r.invoice_id WHERE i.number IS NOT NULL
       )`).get()?.n)
       if(s.next<=last) throw Error('The next number must be higher than '+numberLabel(last)+'.')
       this.writeSettings(s)
@@ -142,7 +143,8 @@ export class Store {
       if(number!==undefined&&number!==old?.number) {
         if(number>999999999) throw Error('Enter an invoice number from 1 to 999999999.')
         const used=this.db.prepare(`SELECT 1 FROM invoices WHERE number=?
-          UNION ALL SELECT 1 FROM revisions WHERE json_extract(data,'$.number')=? LIMIT 1`).get(number,number)
+          UNION ALL SELECT 1 FROM revisions r JOIN invoices i ON i.id=r.invoice_id
+          WHERE i.number IS NOT NULL AND json_extract(r.data,'$.number')=? LIMIT 1`).get(number,number)
         if(used) throw Error(numberLabel(number)+' has already been used.')
         if(number>=s.next) this.writeSettings({...s,next:number+1})
       }
@@ -170,14 +172,18 @@ export class Store {
       if(invoice.version!==version) throw Error('This invoice changed. Reopen it before continuing.')
       const when=new Date().toISOString()
       if(invoice.number){
-        // Retain only used numbers so deleted invoices cannot release their references for reuse.
+        // Retain the number metadata for deletion history without reserving it.
         this.db.prepare(`UPDATE revisions SET data=json_object('number',json_extract(data,'$.number')),
-          reason='Number retained after deletion' WHERE invoice_id=?`).run(invoice.id)
+          reason='Invoice deleted' WHERE invoice_id=?`).run(invoice.id)
         this.db.prepare('INSERT INTO revisions(invoice_id,changed_at,reason,data) VALUES(?,?,?,?)')
-          .run(invoice.id,when,'Number retained after deletion',stringify({number:invoice.number}))
+          .run(invoice.id,when,'Invoice deleted',stringify({number:invoice.number}))
         this.db.prepare('DELETE FROM payments WHERE invoice_id=?').run(invoice.id)
       }
       this.db.prepare("UPDATE invoices SET number=NULL,data='{}',total=0,removed_at=?,void_reason=NULL,version=version+1 WHERE id=?").run(when,invoice.id)
+      if(invoice.number){
+        const settings=this.settings()
+        if(settings.next===invoice.number+1)this.writeSettings({...settings,next:invoice.number})
+      }
     })
   }
   payment(key:unknown,value:unknown) {
