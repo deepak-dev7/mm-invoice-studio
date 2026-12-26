@@ -1,5 +1,5 @@
 import {DatabaseSync} from 'node:sqlite'
-import {defaults,decimal,minor,totals,numberLabel} from './core'
+import {defaults,decimal,minor,totals,numberLabel,parseInvoiceNumber} from './core'
 import type {Invoice,Customer,Product,Settings} from './core'
 
 const stringify=JSON.stringify
@@ -77,7 +77,9 @@ export class Store {
     decimal(s.gst,'Default GST',100,2)
     if(s.logo&&!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(s.logo)) throw Error('Choose a PNG, JPEG or WebP logo.')
     this.tx(()=>{
-      const last=Number(this.db.prepare('SELECT COALESCE(MAX(number),0) AS n FROM invoices').get()?.n)
+      const last=Number(this.db.prepare(`SELECT COALESCE(MAX(n),0) AS n FROM (
+        SELECT number AS n FROM invoices UNION ALL SELECT json_extract(data,'$.number') AS n FROM revisions
+      )`).get()?.n)
       if(s.next<=last) throw Error('The next number must be higher than '+numberLabel(last)+'.')
       this.writeSettings(s)
     })
@@ -118,18 +120,27 @@ export class Store {
       return {...p,qty}
     })}
     if(i.due&&i.due<i.date) throw Error('Due date cannot precede the invoice date.')
+    const numberText=x.numberText===undefined?'':text(x.numberText,20)
+    const requested=parseInvoiceNumber(numberText)
+    if(numberText&&!requested) throw Error('Enter an invoice number from 1 to 999999999, with an optional INV- prefix.')
+    if(!final&&numberText) i.numberText=numberText
     const total=totals(i).total
     return this.tx(()=>{
       const old=x.id===undefined?undefined:this.get(x.id)
       if(old&&old.version!==x.version) throw Error('This invoice changed. Reopen it before saving.')
       if(Boolean(old?.number)!==(action==='revise')) throw Error('Issued invoices can only be changed with a recorded correction.')
-      let number=old?.number
+      const s=this.settings()
+      const number=final?(requested??(action==='issue'?s.next:old?.number)):undefined
+      if(number!==undefined&&number!==old?.number) {
+        if(number>999999999) throw Error('Enter an invoice number from 1 to 999999999.')
+        const used=this.db.prepare(`SELECT 1 FROM invoices WHERE number=?
+          UNION ALL SELECT 1 FROM revisions WHERE json_extract(data,'$.number')=? LIMIT 1`).get(number,number)
+        if(used) throw Error(numberLabel(number)+' has already been used.')
+        if(number>=s.next) this.writeSettings({...s,next:number+1})
+      }
       if(action==='issue') {
-        const s=this.settings()
-        number=s.next
         const {next:_next,pdfFolder:_pdf,backupFolder:_backup,printer:_printer,...company}=s
         i.company={...defaults,...company}
-        this.writeSettings({...s,next:number+1})
       }
       if(action==='revise'&&old) {
         if(total<old.received) throw Error('Corrected total cannot be less than payments already received.')

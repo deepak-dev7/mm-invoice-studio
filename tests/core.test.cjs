@@ -69,3 +69,25 @@ test('draft, numbering, product and customer persistence, payments, revisions an
   }
 })
 
+
+test('manual invoice numbers, uniqueness, and reservations after correction',()=>{
+  const store=new Store(':memory:')
+  try {
+    const draft=store.save({...input,numberText:'INV-000057'},'draft')
+    assert.equal(draft.numberText,'INV-000057')
+    assert.equal(store.settings().next,40)
+    const issued=store.save(draft,'issue')
+    assert.equal(issued.number,57)
+    assert.equal(store.settings().next,58)
+    assert.throws(()=>store.save({...input,numberText:'57'},'issue'),/already been used/)
+    assert.throws(()=>store.save({...input,numberText:'INV-NOT-A-NUMBER'},'issue'),/Enter an invoice number/)
+    const corrected=store.save({...issued,numberText:'60'},'revise','Correct invoice number')
+    assert.equal(corrected.number,60)
+    assert.equal(store.get(issued.id).id,issued.id)
+    assert.equal(store.settings().next,61)
+    assert.equal(store.details(issued.id).revisions[0].data.number,57)
+    assert.throws(()=>store.save({...input,numberText:'57'},'issue'),/already been used/)
+    assert.equal(store.save({...input,numberText:'40'},'issue').number,40)
+    assert.equal(store.save(input,'issue').number,61)
+  } finally {store.db.close()}
+})

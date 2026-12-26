@@ -14,10 +14,10 @@ The installer is unsigned. The installer and executable target 64-bit Windows 10
 ## Make, print and correct invoices
 
 - Open **New invoice**, find a saved customer or product by typing in its search field, and enter quantity and rate. Pick CGST + SGST or IGST to match the supply.
-- **Save draft** keeps the work available in invoice history. **Issue invoice** assigns the next final number after confirmation. The first number is **INV-000040**. Invoices 38 and 39 are outside this database.
+- **Save draft** keeps the work available in invoice history. **Issue invoice** assigns the next final number after confirmation. The first suggested number is **INV-000040**. Type a different number in **Invoice number**, with or without the `INV-` prefix, or leave it blank to use the next suggestion. A number typed on a draft is saved with the draft and is assigned only on issue. Invoices 38 and 39 are outside this database.
 - View the live preview as you type. After saving, **Print preview** opens the paginated A4 version. **Print** opens the Windows print dialog, where you can select a printer. **Export PDF** saves the same A4 design as a file.
 - Search invoice history by number, customer, PO or DC. Use **Duplicate** to start a fresh invoice with copied customer and item details.
-- Open an issued invoice to record payments or to make a correction. A correction keeps the invoice number and saves the prior version and reason in the revision history.
+- Open an issued invoice to record payments or to make a correction. Use **Correct invoice** to change an issued invoice number. A correction saves the previous number, version and reason in revision history. Previously issued numbers remain reserved. Using a higher number moves the automatic sequence forward.
 - Export invoice records or use **Reports** for daily, monthly, customer-wise, GST and outstanding reports. The CSV files open in Excel.
 
 | Shortcut | Action |

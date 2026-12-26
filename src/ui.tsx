@@ -1,6 +1,6 @@
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
-import {amount,blankCustomer,blankItem,defaults,invoiceHtml,numberLabel,today,totals} from './core'
+import {amount,blankCustomer,blankItem,defaults,invoiceHtml,numberLabel,parseInvoiceNumber,today,totals} from './core'
 import type {Customer,Invoice,Item,Product,Settings} from './core'
 import type {Stored} from './db'
 import './ui.css'
@@ -130,7 +130,10 @@ function App(){
   const readonly=Boolean(invoice.number&&!revising)
   async function save(mode:'draft'|'issue'|'revise'){
     if(mode==='revise'&&!window.confirm('Save this correction and archive the previous version?'))return
-    if(mode==='issue'&&!window.confirm('Issue '+numberLabel(data.settings.next)+'? This assigns its final invoice number.'))return
+    const entered=invoice.numberText?.trim()??''
+    const selected=parseInvoiceNumber(entered)
+    if(entered&&!selected){message('Enter a number from 1 to 999999999, with an optional INV- prefix.',true);return}
+    if(mode==='issue'&&!window.confirm('Issue '+numberLabel(selected??data.settings.next)+'? This assigns its final invoice number.'))return
     await run(async()=>{
       const saved=await call<Stored>('save',invoice,mode,reason)
       setDirty(false);view(saved,true);await refresh()
@@ -160,7 +163,7 @@ function App(){
   })
   const issued=data.invoices.filter(i=>i.number)
   const which=(i:Stored)=> (!range.from||i.date>=range.from)&&(!range.to||i.date<=range.to)
-  const invoiceRows=data.invoices.filter(i=>which(i)&&(!customerFilter||i.customer.id===customerFilter)&&norm([numberLabel(i.number),i.customer.name,i.po,i.dc].join(' ')).includes(norm(query)))
+  const invoiceRows=data.invoices.filter(i=>which(i)&&(!customerFilter||i.customer.id===customerFilter)&&norm([numberLabel(i.number),i.numberText,i.customer.name,i.po,i.dc].join(' ')).includes(norm(query)))
   const previewInvoice=snapshot??invoice
   let preview='', tally:ReturnType<typeof totals>|undefined
   if(route==='New invoice'){
@@ -192,7 +195,7 @@ function App(){
     <div className="page-head"><div><h1>{title}</h1>{route==='Dashboard'&&<p>Billing and payment overview</p>}{route==='New invoice'&&!invoice.number&&<p>Next invoice number <strong>{numberLabel(data.settings.next)}</strong></p>}</div>
     {route==='Dashboard'&&<button className="primary" onClick={()=>nav('New invoice')}><Icon path={icons['New invoice']}/>Create invoice</button>}
     {route==='New invoice'&&<div className="actions">
-      {readonly?<><button onClick={()=>{const {id:_i,number:_n,version:_v,company:_c,...copy}=invoice;setInvoice({...copy,date:today(),due:''});setDirty(true);setDetails({payments:[],revisions:[]});setSnapshot(undefined)}}>Duplicate</button><button onClick={()=>{setRevising(true);setSnapshot(undefined)}}>Correct invoice</button></>:<>{revising?<><button onClick={()=>stored&&view(stored)}>Cancel correction</button><button className="primary" disabled={busy} onClick={()=>void save('revise')}>Save correction</button></>:<><button disabled={busy} onClick={()=>void save('draft')}>Save draft</button><button className="primary" disabled={busy} onClick={()=>void save('issue')}>Issue invoice</button></>}</>}
+      {readonly?<><button onClick={()=>{const {id:_i,number:_n,numberText:_numberText,version:_v,company:_c,...copy}=invoice;setInvoice({...copy,date:today(),due:''});setDirty(true);setDetails({payments:[],revisions:[]});setSnapshot(undefined)}}>Duplicate</button><button onClick={()=>{setRevising(true);setSnapshot(undefined)}}>Correct invoice</button></>:<>{revising?<><button onClick={()=>stored&&view(stored)}>Cancel correction</button><button className="primary" disabled={busy} onClick={()=>void save('revise')}>Save correction</button></>:<><button disabled={busy} onClick={()=>void save('draft')}>Save draft</button><button className="primary" disabled={busy} onClick={()=>void save('issue')}>Issue invoice</button></>}</>}
       <button disabled={!invoice.id||busy||dirty} onClick={()=>output('preview')}>Print preview</button><button disabled={!invoice.id||busy||dirty} onClick={()=>output('print')}>Print</button><button disabled={!invoice.id||busy||dirty} onClick={()=>output('pdf')}>Export PDF</button>
     </div>}
     </div>
@@ -203,6 +206,7 @@ function App(){
     </>}
     {route==='New invoice'&&<div className="editor">
       <div className="entry"><section className="panel padded"><h2>Invoice details</h2><fieldset disabled={readonly} className="form-grid">
+        <label>Invoice number<input value={invoice.numberText??(invoice.number?numberLabel(invoice.number):'')} placeholder={numberLabel(data.settings.next)} onChange={e=>edit({numberText:e.target.value})}/></label>
         <SearchChoice label="Find a saved customer" choices={customerChoices(data)} onPick={customer=>edit({customer})}/>
         <Field label="Customer name" value={invoice.customer.name} onChange={name=>edit({customer:{...invoice.customer,name,id:undefined}})}/>
         <Field label="Customer address" type="area" wide value={invoice.customer.address} onChange={address=>edit({customer:{...invoice.customer,address}})}/>
@@ -230,7 +234,7 @@ function App(){
         })}}>{fields(payment,[['date','Payment date','date'],['amount','Amount received (₹)','number'],['note','Reference or note','area']],(k,v)=>setPayment({...payment,[k]:v}))}<button className="primary" disabled={busy}>Record payment</button></form>}
         {details.payments.map((p,n)=><div className="record" key={n}><span>{p.date} {p.note}</span><strong>{money(p.amount)}</strong></div>)}
       </section>}
-      {readonly&&details.revisions.length>0&&<section className="panel padded"><h2>Revision history</h2>{details.revisions.map((r,n)=><div className="record" key={n}><span>Version {r.data.version} · {new Date(r.changed_at).toLocaleString('en-IN')}<br/>{r.reason}</span><button onClick={()=>setSnapshot(r.data)}>Preview</button></div>)}</section>}
+      {readonly&&details.revisions.length>0&&<section className="panel padded"><h2>Revision history</h2>{details.revisions.map((r,n)=><div className="record" key={n}><span>Version {r.data.version} · {numberLabel(r.data.number)} · {new Date(r.changed_at).toLocaleString('en-IN')}<br/>{r.reason}</span><button onClick={()=>setSnapshot(r.data)}>Preview</button></div>)}</section>}
       </div><section className="preview"><div className="preview-bar"><strong>{snapshot?'Revision '+snapshot.version:'A4 invoice preview'}</strong>{snapshot?<button onClick={()=>setSnapshot(undefined)}>Current version</button>:<span>{tally?money(tally.total):'Check item values'}</span>}</div>{preview?<Paper html={preview}/>:<div className="empty">Enter valid quantities, rates and tax percentages to preview the invoice.</div>}</section>
     </div>}
     {route==='Invoice history'&&<section className="panel"><div className="toolbar"><label>Search invoices<input id="history-search" type="search" value={query} placeholder="Invoice, customer, PO or DC" onChange={e=>setQuery(e.target.value)}/></label>{filterDates}<button onClick={()=>{setQuery('');setRange({from:'',to:''});filterCustomer(undefined)}}>Reset</button><button onClick={()=>exportCsv('invoice-records.csv',[['Invoice','Date','Due date','Customer','Address','GSTIN','PO','DC','Terms','Taxable (INR)','CGST (INR)','SGST (INR)','IGST (INR)','Billed (INR)','Received (INR)','Outstanding (INR)','Status'],...invoiceRows.map(i=>{const t=totals(i);return [numberLabel(i.number),i.date,i.due,i.customer.name,i.customer.address,i.customer.gstin,i.po,i.dc,i.terms,...[t.base,t.cgst,t.sgst,t.igst,i.total,i.received,i.total-i.received].map(n=>amount(n).replaceAll(',','')),status(i)]})])}>Export CSV</button></div>
