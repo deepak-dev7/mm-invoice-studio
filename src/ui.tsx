@@ -4,9 +4,9 @@ import {amount,blankCustomer,blankItem,defaults,fillInvoicePage,invoiceHtml,numb
 import type {Customer,Invoice,Item,Product,Settings} from './core'
 import type {Stored} from './db'
 import './ui.css'
-import {LedgerDashboard,LedgerScreen} from './ledger-ui'
+import {LedgerScreen} from './ledger-ui'
 import {emptyLedger,label as ledgerLabel} from './ledger-model'
-import type {Company,LedgerSnapshot,Period} from './ledger-model'
+import type {Company,LedgerSnapshot} from './ledger-model'
 
 type Data={autoBackupError?:string;settings:Settings;customers:Customer[];products:Product[];invoices:Stored[];ledger:LedgerSnapshot}
 type Detail={payments:{date:string;amount:number;note:string;state?:string}[];revisions:{changed_at:string;reason:string;data:Stored}[]}
@@ -21,9 +21,9 @@ const money=(n:number)=>'₹'+amount(n)
 const taxTreatment=(i:Invoice)=>i.nonTaxable?'Non-taxable (No GST)':i.igst?'IGST':'CGST + SGST'
 const status=(i:Stored)=>i.voidedAt?'Voided':!i.number?'Draft':i.received>=i.total?'Paid':i.received?'Partially paid':'Unpaid'
 const norm=(s:string)=>s.toLocaleLowerCase()
-const routes=['Dashboard','New invoice','Invoice history','Company ledger','Payment management','Outstanding payments','Customers','Products','Reports','Settings'] as const
+const routes=['Dashboard','New invoice','Invoice history','Company ledger','Customers','Products','Reports','Settings'] as const
 type Route=typeof routes[number]
-const icons:Record<Route,string>={'Company ledger':'M4 4h16v16H4z M8 4v16 M11 9h6 M11 14h6','Payment management':'M3 6h18v12H3z M7 12h10','Outstanding payments':'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18 M12 7v6 M12 16h.01','Dashboard':'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z','New invoice':'M12 5v14 M5 12h14','Invoice history':'M6 3h9l4 4v14H6z M9 11h7 M9 15h7','Customers':'M16 20H3v-2a4 4 0 0 1 4-4h5a4 4 0 0 1 4 4z M13 7a3 3 0 1 1-6 0 3 3 0 0 1 6 0z M17 14c3 0 4 2 4 4v2 M16 4a3 3 0 0 1 0 6','Products':'M3 7l9-4 9 4v10l-9 4-9-4z M3 7l9 4 9-4 M12 11v10','Reports':'M4 3v17h17 M8 16v-4 M13 16V8 M18 16V5','Settings':'M4 7h16 M4 17h16 M8 4v6 M16 14v6'}
+const icons:Record<Route,string>={'Company ledger':'M4 4h16v16H4z M8 4v16 M11 9h6 M11 14h6','Dashboard':'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z','New invoice':'M12 5v14 M5 12h14','Invoice history':'M6 3h9l4 4v14H6z M9 11h7 M9 15h7','Customers':'M16 20H3v-2a4 4 0 0 1 4-4h5a4 4 0 0 1 4 4z M13 7a3 3 0 1 1-6 0 3 3 0 0 1 6 0z M17 14c3 0 4 2 4 4v2 M16 4a3 3 0 0 1 0 6','Products':'M3 7l9-4 9 4v10l-9 4-9-4z M3 7l9 4 9-4 M12 11v10','Reports':'M4 3v17h17 M8 16v-4 M13 16V8 M18 16V5','Settings':'M4 7h16 M4 17h16 M8 4v6 M16 14v6'}
 function Icon({path}:{path:string}){return <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={path}/></svg>}
 function Field({label,value,onChange,type='text',wide=false}:{label:string;value:string|number;onChange:(v:string)=>void;type?:string;wide?:boolean}){
   return <label className={wide?'wide':''}>{label}{type==='area'?<textarea rows={2} value={value} onChange={e=>onChange(e.target.value)}/>:<input type={type} value={value} inputMode={type==='number'?'decimal':undefined} step={type==='number'?'any':undefined} onChange={e=>onChange(e.target.value)}/>}</label>
@@ -91,7 +91,6 @@ function App(){
   const [revising,setRevising]=useState(false)
   const [voiding,setVoiding]=useState(false)
   const [ledgerCompany,setLedgerCompany]=useState<number>()
-  const [ledgerPeriod,setLedgerPeriod]=useState<Period>()
   const [createCompanyForInvoice,setCreateCompanyForInvoice]=useState(false)
   const [historyVoid,setHistoryVoid]=useState<Stored>()
   const [historyStatus,setHistoryStatus]=useState('all')
@@ -129,9 +128,9 @@ function App(){
     if(next==='Invoice history'||next==='Customers'||next==='Products'){setHistoryStatus('all');setQuery('');filterCustomer(undefined);setRange({from:'',to:''})}
     if(next==='Settings'){setSettings(data.settings);void call<typeof printers>('printers').then(setPrinters).catch(e=>message(e.message,true))}
   }
-  function ledgerRoute(next:'companies'|'payments'|'outstanding',company?:number,period?:Period){
-    nav(next==='companies'?'Company ledger':next==='payments'?'Payment management':'Outstanding payments')
-    setLedgerCompany(company);setLedgerPeriod(period)
+  function ledgerRoute(company?:number){
+    nav('Company ledger')
+    setLedgerCompany(company)
   }
   function customerForInvoice(company:Company){
     if(!leave())return
@@ -144,7 +143,7 @@ function App(){
   }
   function view(i:Stored,force=false){
     if(!force&&!leave())return
-    if(i.manualRef){ledgerRoute('companies',i.customer.id);return}
+    if(i.manualRef){ledgerRoute(i.customer.id);return}
     setInvoice(i);setRoute('New invoice');setDirty(false);setRevising(false);setVoiding(false);setHistoryVoid(undefined);setReason('');setSnapshot(undefined)
     setDetails({payments:[],revisions:[]});setPayment({date:today(),amount:'',note:''})
     if(i.number)void call<Detail>('details',i.id).then(setDetails).catch(e=>message(e.message,true))
@@ -227,7 +226,6 @@ function App(){
       return [...groups.entries()].sort(([a],[b])=>a.localeCompare(b))
     }
     const units=(n:number)=>amount(n).replaceAll(',','')
-    if(report==='Outstanding payments')return {head:['Invoice','Customer','Due date','Billed (INR)','Received (INR)','Outstanding (INR)'],rows:rows.filter(i=>i.total>i.received).map(i=>[ledgerLabel(i),i.customer.name,i.due,units(i.total),units(i.received),units(i.total-i.received)])}
     if(report==='GST summary')return {head:['Invoice','Customer GSTIN','Tax treatment','Taxable (INR)','Non-taxable (INR)','CGST (INR)','SGST (INR)','IGST (INR)','Total (INR)'],rows:rows.map(i=>{const t=totals(i);return [ledgerLabel(i),i.customer.gstin,taxTreatment(i),...[i.nonTaxable?0:t.base,i.nonTaxable?t.base:0,t.cgst,t.sgst,t.igst,t.total].map(units)]})}
     const label=report==='Daily sales'?'Date':report==='Monthly sales'?'Month':'Customer'
     return {head:[label,'Invoices','Billed (INR)','Received (INR)','Outstanding (INR)'],rows:groupBy(i=>label==='Date'?i.date:label==='Month'?i.date.slice(0,7):i.customer.name+(i.customer.gstin?' · '+i.customer.gstin:'')).map(([key,group])=>[key,group.length,units(sum(group,i=>i.total)),units(sum(group,i=>i.received)),units(sum(group,i=>i.total-i.received))])}
@@ -246,14 +244,13 @@ function App(){
     </div>}
     </div>
     {notice&&<div role={notice.error?'alert':'status'} className={'notice '+(notice.error?'error':'')}>{notice.message}<button className="plain" onClick={()=>setNotice(undefined)} aria-label="Dismiss message">×</button></div>}
-    {(route==='Company ledger'||route==='Payment management'||route==='Outstanding payments')&&<LedgerScreen key={route} data={{...data,customers:data.customers as Company[]}} settings={data.settings}
-      mode={route==='Company ledger'?'companies':route==='Payment management'?'payments':'outstanding'} companyId={ledgerCompany} initialPeriod={ledgerPeriod} select={setLedgerCompany}
-      invoke={call} refresh={refresh} open={view} create={customerForInvoice} editCompany={company=>{nav('Customers');setMaster(company??blankCustomer())}}/>}
+    {route==='Company ledger'&&<LedgerScreen key={route} data={{...data,customers:data.customers as Company[]}} settings={data.settings}
+      companyId={ledgerCompany} select={setLedgerCompany}
+      invoke={call} refresh={refresh} open={view} create={customerForInvoice} editCompany={()=>{nav('Customers');setMaster(blankCustomer())}}/>}
     {route==='Dashboard'&&<>
-      <section className="metrics">{[['Total invoices',String(issued.length)],['Total billed',money(sum(issued,i=>i.total))],['Received payments',money(sum(issued,i=>i.received))],['Outstanding',money(sum(issued,i=>i.total-i.received))],["This month’s billing",money(sum(issued.filter(i=>i.date.startsWith(today().slice(0,7))),i=>i.total))]].map(([label,value])=><div className="metric" key={label}><span>{label}</span><strong>{value}</strong></div>)}</section>
+      <section className="metrics">{[['Total invoices',String(issued.length)],['Total billed',money(sum(issued,i=>i.total))],['Received payments',money(sum(issued,i=>i.received))],["This month’s billing",money(sum(issued.filter(i=>i.date.startsWith(today().slice(0,7))),i=>i.total))]].map(([label,value])=><div className="metric" key={label}><span>{label}</span><strong>{value}</strong></div>)}</section>
       <section className="panel"><div className="panel-head"><h2>Recent invoices</h2><button className="plain" onClick={()=>nav('Invoice history')}>View invoice history →</button></div><InvoiceTable rows={activeInvoices.slice(0,8)} view={view}/>{!activeInvoices.length&&<div className="empty-action"><button className="primary" onClick={()=>nav('New invoice')}>Create your first invoice</button></div>}</section>
     </>}
-    {route==='Dashboard'&&<LedgerDashboard reminderDays={Number(data.settings.reminderDays)} data={{...data,customers:data.customers as Company[]}} open={ledgerRoute}/>}
     {route==='New invoice'&&<div className="editor">
       <div className="entry"><section className="panel padded"><h2>Invoice details</h2><fieldset disabled={readonly} className="form-grid">
         <label>Invoice number<input value={invoice.numberText??(invoice.number?numberLabel(invoice.number):'')} placeholder={numberLabel(data.settings.next)} onChange={e=>edit({numberText:e.target.value})}/></label>
@@ -327,7 +324,7 @@ function App(){
     })()}
     {route==='Reports'&&(()=>{
       const r=makeReport()
-      return <section className="panel"><div className="toolbar"><label>Report<select value={report} onChange={e=>setReport(e.target.value)}>{['Daily sales','Monthly sales','Customer-wise sales','GST summary','Outstanding payments'].map(x=><option key={x}>{x}</option>)}</select></label>{filterDates}<button onClick={()=>exportCsv(report.toLowerCase().replaceAll(' ','-')+'.csv',[r.head,...r.rows])}>Export CSV</button></div>
+      return <section className="panel"><div className="toolbar"><label>Report<select value={report} onChange={e=>setReport(e.target.value)}>{['Daily sales','Monthly sales','Customer-wise sales','GST summary'].map(x=><option key={x}>{x}</option>)}</select></label>{filterDates}<button onClick={()=>exportCsv(report.toLowerCase().replaceAll(' ','-')+'.csv',[r.head,...r.rows])}>Export CSV</button></div>
       <div className="table-scroll"><table><thead><tr>{r.head.map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{r.rows.map((row,n)=><tr key={n}>{row.map((x,k)=><td key={k}>{x||'—'}</td>)}</tr>)}</tbody></table></div>{!r.rows.length&&<div className="empty">No matching records for this report.</div>}</section>
     })()}
     {route==='Settings'&&<><form className="settings-grid" onSubmit={e=>{e.preventDefault();void run(async()=>{await call('settings',settings);await refresh();message('Settings saved.')})}}>
@@ -335,7 +332,7 @@ function App(){
       <label className="wide">Company logo<input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{const file=e.target.files?.[0];if(!file)return;if(file.size>2100000){message('Choose a logo under 2 MB.',true);return}const reader=new FileReader();reader.onload=()=>setSettings(s=>({...s,logo:String(reader.result)}));reader.onerror=()=>message('Could not read the logo file.',true);reader.readAsDataURL(file)}}/></label>
       {settings.logo&&<div className="actions wide"><img className="logo-preview" alt="Current logo" src={settings.logo}/><button type="button" onClick={()=>setSettings({...settings,logo:''})}>Remove logo</button></div>}</div></section>
       <section className="panel padded"><h2>Bank details</h2><div className="form-grid">{fields(settings,[['bank','Bank'],['holder','Account holder'],['account','Account number'],['ifsc','IFSC'],['accountType','Account type'],['branch','Branch code']],(k,v)=>setSettings({...settings,[k]:v}))}</div></section>
-      <section className="panel padded"><h2>Invoice defaults</h2><div className="form-grid">{fields(settings,[['next','Next invoice number','number'],['gst','Default GST (%)','number'],['terms','Default payment terms','area'],['reminderDays','Payment reminder days','number'],['backupRetention','Backup retention days','number']],(k,v)=>setSettings({...settings,[k]:k==='next'?Number(v):v}))}<label className="wide">Preferred printer<select value={settings.printer} onChange={e=>setSettings({...settings,printer:e.target.value})}><option value="">Windows default</option>{settings.printer&&!printers.some(p=>p.name===settings.printer)&&<option value={settings.printer}>{settings.printer} (unavailable)</option>}{printers.map(p=><option value={p.name} key={p.name}>{p.label}</option>)}</select></label></div></section>
+      <section className="panel padded"><h2>Invoice defaults</h2><div className="form-grid">{fields(settings,[['next','Next invoice number','number'],['gst','Default GST (%)','number'],['terms','Default payment terms','area'],['backupRetention','Backup retention days','number']],(k,v)=>setSettings({...settings,[k]:k==='next'?Number(v):v}))}<label className="wide">Preferred printer<select value={settings.printer} onChange={e=>setSettings({...settings,printer:e.target.value})}><option value="">Windows default</option>{settings.printer&&!printers.some(p=>p.name===settings.printer)&&<option value={settings.printer}>{settings.printer} (unavailable)</option>}{printers.map(p=><option value={p.name} key={p.name}>{p.label}</option>)}</select></label></div></section>
       <section className="panel padded"><h2>Storage folders</h2>{(['pdfFolder','backupFolder'] as const).map(k=><div className="folder" key={k}><Field label={k==='pdfFolder'?'PDF export folder':'Automatic backup folder'} value={settings[k]} onChange={v=>setSettings({...settings,[k]:v})}/><button type="button" onClick={()=>void run(async()=>{const path=await call<string|undefined>('folder');if(path)setSettings(s=>({...s,[k]:path}))})}>Browse</button></div>)}<p>Automatic backups run daily while the app is open. A blank folder uses local app storage.</p></section>
       <div className="wide"><button className="primary" disabled={busy}>Save settings</button></div>
     </form><section className="panel padded backup"><h2>Database backup and restore</h2>{data.autoBackupError&&<p role="alert">Automatic backup failed: {data.autoBackupError}</p>}<div className="actions"><button disabled={busy} onClick={()=>void run(async()=>{if(await call('backup'))message('Database backup saved.')})}>Save backup as</button><button disabled={busy} onClick={()=>void run(async()=>{await call('backupNow');await refresh();message('Today’s automatic backup was updated.')})}>Update daily backup</button><button disabled={busy} onClick={()=>void run(async()=>{if(await call('restore')){await refresh();message('Database restored.')}})}>Restore backup</button></div></section></>}

@@ -28,17 +28,13 @@ The installer is unsigned. The installer and executable target 64-bit Windows 10
 | Ctrl+P | Print the saved invoice |
 | Ctrl+F | Search invoices |
 
-## Company ledger and payment monitoring
+## Company ledger
 
-- **Customers** stores the company master. Use its permanent ID by selecting an existing company when creating an invoice. You can save a new company from the invoice editor. Archive companies you no longer invoice.
-- **Company ledger** shows issued invoices automatically. Use **Add manual entry** for older or externally issued invoices. Enter their original reference and date, add parts, and optionally record historical tax amounts and an initial payment. Historical entries use their own reference and do not advance the automatic sequence.
-- **Payment management** records receipts and allocates them to selected invoices, oldest balances, or available advance. Preview the allocation before confirming. Pending cheques affect balances after clearance. Open payment history to clear or bounce a cheque, reverse or correct a payment, apply advance, unallocate a receipt, or export a receipt PDF.
-- **Opening balance** records earlier debits and credits with an effective date. Use **Apply opening credit** to allocate available credit against open balances. Use the audit history to trace financial changes.
-- **Outstanding payments** and dashboard reminders update from local records. Payment settlement and overdue status are shown separately. Reverse or unallocate payments before voiding or reassigning an invoice.
-- **Export Excel** creates a local workbook with one worksheet per company. Select a company or use the all-company view, choose a period, and export the ledger, outstanding balances, or payment history. Use **Print preview**, **Ledger PDF**, or **Outstanding PDF** from a company. Use the date fields for monthly, financial-year and custom statements.
-- Settings includes reminder days and automatic backup retention. A retention value of zero keeps dated automatic backups indefinitely. Named exports and the pre-upgrade database copy are retained independently.
+1. Open **Company ledger** and select a company.
+2. Use **Add entry** for an existing invoice, or **Create invoice** for a new invoice. An entry can include an amount already paid.
+3. In the **Payment list**, choose **All**, **Paid**, **Pending**, or **Partial**. Use **Record payment** on a row to enter the amount and date. Use **Payments** to review that invoice’s payment history or reverse an allocation.
 
-Before applying the ledger schema, the installer’s application creates a SQLite snapshot named `invoice-studio.sqlite.before-v3` next to the live database. Existing issued invoices without a company ID are linked by their saved customer details, with separate company records created for ambiguous historical identities. Older backups are upgraded on restore.
+Use **Export Excel** or **Export PDF** on the selected company. Company records, invoices, and previous payment data are stored in the same SQLite database. Dated backups and migration snapshots remain available in the data directory.
 
 ## Data and backups
 
