@@ -1,6 +1,6 @@
 {
   "name": "mm-invoice-studio",
-  "version": "1.0.3-paise.2",
+  "version": "1.0.3-paise.3",
   "description": "Offline GST billing for M.M Industries",
   "author": "M.M Industries",
   "main": "dist/main.js",

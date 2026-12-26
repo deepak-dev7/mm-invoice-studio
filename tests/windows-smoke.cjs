@@ -107,15 +107,10 @@ async function workflow(){
   await page.getByRole('button',{name:'Save correction'}).click()
   await page.getByRole('heading',{name:'Revision history'}).waitFor()
   await page.getByRole('button',{name:'Invoice history',exact:true}).click()
-  await page.getByRole('row').filter({hasText:'INV-000054'}).getByRole('button',{name:'Void invoice',exact:true}).click()
-  await page.getByLabel('Reason for voiding').fill('Order canceled')
-  await page.getByRole('button',{name:'Confirm void'}).click()
-  await page.getByRole('status').getByText('Invoice voided.').waitFor()
-  await page.getByRole('heading',{name:'Invoice history',exact:true}).waitFor()
-  await page.getByRole('row').filter({hasText:'INV-000054'}).getByText('Voided',{exact:true}).waitFor()
-  await page.getByRole('button',{name:'INV-000054',exact:true}).click()
-  await preview.getByText('VOID TAX INVOICE',{exact:true}).waitFor()
-  assert.equal(await page.getByRole('button',{name:'Record payment'}).count(),0)
+  const issuedRow=page.getByRole('row').filter({hasText:'INV-000054'})
+  await issuedRow.getByRole('button',{name:'Delete invoice',exact:true}).click()
+  await page.getByRole('status').getByText('Invoice deleted.').waitFor()
+  await issuedRow.waitFor({state:'detached'})
   await page.getByRole('button',{name:'Dashboard',exact:true}).click()
   await page.locator('.metric').filter({hasText:'Total billed'}).getByText('₹0.00',{exact:true}).waitFor()
   await page.getByRole('button',{name:'New invoice',exact:true}).click()
@@ -125,8 +120,6 @@ async function workflow(){
   await page.getByRole('row').filter({hasText:'DRAFT'}).getByRole('button',{name:'Delete draft'}).click()
   await page.getByRole('status').getByText('Draft deleted.').waitFor()
   assert.equal((await run('load')).invoices.filter(i=>!i.number).length,0)
-  await page.getByRole('combobox',{name:'Invoice status'}).selectOption('voided')
-  await page.getByRole('button',{name:'INV-000054',exact:true}).waitFor()
   const copy=await run('save',{...issued,id:undefined,version:undefined,number:undefined,dc:'DC-41',items:Array.from({length:45},(_,n)=>({...issued.items[0],name:'Item '+(n+1),description:('Long description of machining steps and inspection requirements. ').repeat(7)}))},'issue')
   await saveTo(longPdf,'pdf',copy.id)
   await app.close();app=undefined
@@ -136,11 +129,9 @@ async function workflow(){
   }
   await launch()
   let data=await run('load')
-  assert.equal(data.invoices.length,2)
-  assert.equal(data.invoices.find(i=>i.id===issued.id).po,'PO-40')
-  assert.equal(data.invoices.find(i=>i.id===issued.id).number,54)
-  assert.equal(data.invoices.find(i=>i.id===issued.id).received,25000)
-  assert.equal(data.invoices.find(i=>i.id===issued.id).voidReason,'Order canceled')
+  assert.equal(data.invoices.length,1)
+  assert.equal(data.invoices[0].id,copy.id)
+  assert.equal(data.invoices.some(i=>i.id===issued.id),false)
   const oldBackup=new DatabaseSync(archive)
   try {oldBackup.exec('ALTER TABLE invoices DROP COLUMN removed_at; ALTER TABLE invoices DROP COLUMN void_reason; PRAGMA user_version=1;')}
   finally {oldBackup.close()}
@@ -170,7 +161,7 @@ async function workflow(){
   assert.equal(paiseDraft.nonTaxable,true)
   assert.equal(Number(paiseDraft.items[0].rate),0.50)
   await run('backupNow')
-  console.log('Windows Electron workflow passed: master data, draft, invoice, preview, PDF, print handoff, CSV, payment, revision, draft deletion, voiding, restart and older-backup restore.')
+  console.log('Windows Electron workflow passed: master data, draft, invoice, preview, PDF, print handoff, CSV, payment, revision, draft and issued invoice deletion, restart and older-backup restore.')
 }
 workflow().catch(error=>{console.error(error);process.exitCode=1}).finally(async()=>{
   await app?.close().catch(()=>{})

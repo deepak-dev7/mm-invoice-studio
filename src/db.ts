@@ -164,19 +164,20 @@ export class Store {
       return this.get(Number(r.lastInsertRowid))
     })
   }
-  remove(key:unknown,version:unknown,action:unknown,reason:unknown) {
-    if(action!=='delete'&&action!=='void') throw Error('Invalid invoice removal action.')
+  remove(key:unknown,version:unknown) {
     this.tx(()=>{
       const invoice=this.get(key)
-      if(invoice.version!==version||invoice.voidedAt) throw Error('This invoice changed. Reopen it before continuing.')
+      if(invoice.version!==version) throw Error('This invoice changed. Reopen it before continuing.')
       const when=new Date().toISOString()
-      if(action==='delete'&&!invoice.number) {
-        this.db.prepare("UPDATE invoices SET data='{}',total=0,removed_at=?,version=version+1 WHERE id=?").run(when,invoice.id)
-      } else if(action==='void'&&invoice.number) {
-        this.db.prepare('UPDATE invoices SET removed_at=?,void_reason=?,version=version+1 WHERE id=?').run(when,text(reason,1000,true),invoice.id)
-      } else {
-        throw Error('Drafts can be deleted. Issued invoices can be voided.')
+      if(invoice.number){
+        // Retain only used numbers so deleted invoices cannot release their references for reuse.
+        this.db.prepare(`UPDATE revisions SET data=json_object('number',json_extract(data,'$.number')),
+          reason='Number retained after deletion' WHERE invoice_id=?`).run(invoice.id)
+        this.db.prepare('INSERT INTO revisions(invoice_id,changed_at,reason,data) VALUES(?,?,?,?)')
+          .run(invoice.id,when,'Number retained after deletion',stringify({number:invoice.number}))
+        this.db.prepare('DELETE FROM payments WHERE invoice_id=?').run(invoice.id)
       }
+      this.db.prepare("UPDATE invoices SET number=NULL,data='{}',total=0,removed_at=?,void_reason=NULL,version=version+1 WHERE id=?").run(when,invoice.id)
     })
   }
   payment(key:unknown,value:unknown) {

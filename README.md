@@ -18,7 +18,7 @@ The installer is unsigned. The installer and executable target 64-bit Windows 10
 - View the live preview as you type. After saving, **Print preview** opens the paginated A4 version. **Print** opens the Windows print dialog, where you can select a printer. **Export PDF** saves the same A4 design as a file.
 - Search invoice history by number, customer, PO or DC. Use **Duplicate** to start a fresh invoice with copied customer and item details.
 - Open an issued invoice to record payments or to make a correction. Use **Correct invoice** to change an issued invoice number. A correction saves the previous number, version and reason in revision history. Previously issued numbers remain reserved. Using a higher number moves the automatic sequence forward.
-- Use **Delete draft** or **Void invoice** on a row in **Invoice history**. Both actions are also available when you open the invoice. Confirm draft deletion, or enter a reason and confirm to void an issued invoice. The invoice remains in history with its number and recorded payments, and is excluded from active billing reports. Voiding does not record a refund. Use **Voided only** in Invoice history to find these records.
+- Use **Delete draft** or **Delete invoice** in **Invoice history** or on an open invoice. Deletion permanently removes the invoice from the active database, including its recorded payments and saved invoice details. Previously used numbers stay reserved. Earlier backups can still contain the original invoice.
 - Export invoice records or use **Reports** for daily, monthly, customer-wise, GST and outstanding reports. The CSV files open in Excel.
 
 | Shortcut | Action |

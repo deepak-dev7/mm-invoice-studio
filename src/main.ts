@@ -128,7 +128,7 @@ const handlers:Record<string,(...args:unknown[])=>unknown>={
   customer:v=>store.master('customers',v),
   product:v=>store.master('products',v),
   save:(v,mode,reason)=>store.save(v,mode,reason),
-  remove:(key,v,action,reason)=>store.remove(key,v,action,reason),
+  remove:(key,v)=>store.remove(key,v),
   payment:(key,v)=>store.payment(key,v),
   details:key=>store.details(key),
   settings:v=>store.saveSettings(v),

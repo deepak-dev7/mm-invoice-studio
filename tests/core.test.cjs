@@ -92,30 +92,26 @@ test('manual invoice numbers, uniqueness, and reservations after correction',()=
   } finally {store.db.close()}
 })
 
-test('delete drafts, keep voided invoices and payments, and reserve issued numbers',()=>{
+test('delete drafts and issued invoices while retaining used numbers',()=>{
   const store=new Store(':memory:')
   try {
     const draft=store.save(input,'draft')
-    assert.throws(()=>store.remove(draft.id,draft.version,'void','Wrong action'),/Drafts can be deleted/)
-    store.remove(draft.id,draft.version,'delete','')
+    store.remove(draft.id,draft.version)
     assert.deepEqual(store.list(),[])
     assert.throws(()=>store.get(draft.id),/no longer exists/)
     assert.equal(store.settings().next,40)
     const issued=store.save(input,'issue')
-    assert.notEqual(issued.id,draft.id)
+    const corrected=store.save({...issued,numberText:'42'},'revise','Correct the number')
     store.payment(issued.id,{date:input.date,amount:'1.00',note:'Bank'})
-    assert.throws(()=>store.remove(issued.id,issued.version,'delete',''),/Issued invoices can be voided/)
-    assert.throws(()=>store.remove(issued.id,issued.version,'void',''),/required/)
-    store.remove(issued.id,issued.version,'void','Order canceled')
-    const voided=store.get(issued.id)
-    assert.equal(voided.voidReason,'Order canceled')
-    assert.equal(voided.received,100)
-    assert.equal(store.details(issued.id).payments.length,1)
-    assert.match(invoiceHtml(voided,defaults),/VOID TAX INVOICE/)
-    assert.throws(()=>store.save(voided,'revise','Edit'),/Voided invoices/)
-    assert.throws(()=>store.payment(issued.id,{date:input.date,amount:'1',note:''}),/voided invoice/)
-    assert.throws(()=>store.save({...input,numberText:'40'},'issue'),/already been used/)
-    assert.equal(store.save(input,'issue').number,41)
+    assert.throws(()=>store.remove(issued.id,issued.version),/invoice changed/)
+    store.remove(corrected.id,corrected.version)
+    assert.deepEqual(store.list(),[])
+    assert.throws(()=>store.get(issued.id),/no longer exists/)
+    assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM payments WHERE invoice_id=?').get(issued.id).n,0)
+    const retained=store.db.prepare('SELECT data FROM revisions WHERE invoice_id=? ORDER BY id').all(issued.id)
+    assert.deepEqual(retained.map(row=>JSON.parse(row.data)),[{number:40},{number:42}])
+    for(const numberText of ['40','42'])assert.throws(()=>store.save({...input,numberText},'issue'),/already been used/)
+    assert.equal(store.save(input,'issue').number,43)
   } finally {store.db.close()}
 })
 
