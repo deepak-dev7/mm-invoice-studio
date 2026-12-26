@@ -1,0 +1,56 @@
+{
+  "name": "mm-invoice-studio",
+  "version": "1.0.0",
+  "description": "Offline GST billing for M.M Industries",
+  "author": "M.M Industries",
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "tsc --noEmit && node build.mjs",
+    "start": "electron .",
+    "test": "npm run build && node --test tests/core.test.cjs",
+    "package": "npm run build && electron-builder --win nsis --x64",
+    "test:windows": "node tests/windows-smoke.cjs"
+  },
+  "dependencies": {
+    "decimal.js": "^10.6.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.0.12",
+    "esbuild": "^0.25.0",
+    "playwright-core": "^1.66.1",
+    "typescript": "^5.9.0"
+  },
+  "build": {
+    "appId": "in.mmindustries.invoicestudio",
+    "productName": "M.M INVOICE STUDIO",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*"
+    ],
+    "win": {
+      "target": "nsis",
+      "signExecutable": false,
+      "icon": "build/icon.ico",
+      "executableName": "MMInvoiceStudio"
+    },
+    "nsis": {
+      "artifactName": "M.M-Invoice-Studio-Setup.exe",
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "deleteAppDataOnUninstall": false,
+      "shortcutName": "M.M INVOICE STUDIO",
+      "include": "build/installer.nsh"
+    }
+  }
+}
