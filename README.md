@@ -13,7 +13,7 @@ The installer is unsigned. The installer and executable target 64-bit Windows 10
 
 ## Make, print and correct invoices
 
-- Open **New invoice**, find a saved customer or product by typing in its search field, and enter quantity and rate. Pick CGST + SGST or IGST to match the supply.
+- Open **New invoice**, find a saved customer or product by typing in its search field, and enter quantity and rate. Choose CGST + SGST, IGST, or **Non-taxable (No GST)**. Non-taxable invoices charge no GST, even when a selected product has a default tax rate.
 - **Save draft** keeps the work available in invoice history. **Issue invoice** assigns the next final number after confirmation. The first suggested number is **INV-000040**. Type a different number in **Invoice number**, with or without the `INV-` prefix, or leave it blank to use the next suggestion. A number typed on a draft is saved with the draft and is assigned only on issue. Invoices 38 and 39 are outside this database.
 - View the live preview as you type. Short invoices extend the item table so bank details and the signature area sit near the bottom of the A4 sheet. Long invoices flow across pages. After saving, **Print preview** opens the paginated A4 version. **Print** opens the Windows print dialog, where you can select a printer. **Export PDF** saves the same A4 design as a file.
 - Search invoice history by number, customer, PO or DC. Use **Duplicate** to start a fresh invoice with copied customer and item details.
