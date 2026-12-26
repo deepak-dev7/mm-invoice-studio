@@ -91,3 +91,30 @@ test('manual invoice numbers, uniqueness, and reservations after correction',()=
     assert.equal(store.save(input,'issue').number,61)
   } finally {store.db.close()}
 })
+
+test('delete drafts, keep voided invoices and payments, and reserve issued numbers',()=>{
+  const store=new Store(':memory:')
+  try {
+    const draft=store.save(input,'draft')
+    assert.throws(()=>store.remove(draft.id,draft.version,'void','Wrong action'),/Drafts can be deleted/)
+    store.remove(draft.id,draft.version,'delete','')
+    assert.deepEqual(store.list(),[])
+    assert.throws(()=>store.get(draft.id),/no longer exists/)
+    assert.equal(store.settings().next,40)
+    const issued=store.save(input,'issue')
+    assert.notEqual(issued.id,draft.id)
+    store.payment(issued.id,{date:input.date,amount:'1.00',note:'Bank'})
+    assert.throws(()=>store.remove(issued.id,issued.version,'delete',''),/Issued invoices can be voided/)
+    assert.throws(()=>store.remove(issued.id,issued.version,'void',''),/required/)
+    store.remove(issued.id,issued.version,'void','Order canceled')
+    const voided=store.get(issued.id)
+    assert.equal(voided.voidReason,'Order canceled')
+    assert.equal(voided.received,100)
+    assert.equal(store.details(issued.id).payments.length,1)
+    assert.match(invoiceHtml(voided,defaults),/VOID TAX INVOICE/)
+    assert.throws(()=>store.save(voided,'revise','Edit'),/Voided invoices/)
+    assert.throws(()=>store.payment(issued.id,{date:input.date,amount:'1',note:''}),/voided invoice/)
+    assert.throws(()=>store.save({...input,numberText:'40'},'issue'),/already been used/)
+    assert.equal(store.save(input,'issue').number,41)
+  } finally {store.db.close()}
+})

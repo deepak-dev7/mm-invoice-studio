@@ -3,7 +3,7 @@ import {randomUUID} from 'node:crypto'
 import {copyFileSync,existsSync,mkdirSync,renameSync,rmSync,writeFileSync} from 'node:fs'
 import {dirname,join,resolve} from 'node:path'
 import {backup,DatabaseSync} from 'node:sqlite'
-import {Store,text} from './db'
+import {SCHEMA_VERSION,Store,text} from './db'
 import {invoiceHtml,numberLabel,today} from './core'
 
 app.setName('M.M INVOICE STUDIO')
@@ -55,7 +55,7 @@ function restore(path:string) {
     const check=new DatabaseSync(candidate,{readOnly:true})
     try {
       if(check.prepare('PRAGMA integrity_check').get()?.integrity_check!=='ok'||
-        check.prepare('PRAGMA user_version').get()?.user_version!==1||
+        ![1,SCHEMA_VERSION].includes(Number(check.prepare('PRAGMA user_version').get()?.user_version))||
         check.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND name IN ('invoices','customers','products','settings','payments','revisions')").get()?.n!==6||
         check.prepare('PRAGMA foreign_key_check').get()) throw Error('Select a valid Invoice Studio backup.')
       for(const table of ['settings','customers','products','invoices','revisions']) {
@@ -128,6 +128,7 @@ const handlers:Record<string,(...args:unknown[])=>unknown>={
   customer:v=>store.master('customers',v),
   product:v=>store.master('products',v),
   save:(v,mode,reason)=>store.save(v,mode,reason),
+  remove:(key,v,action,reason)=>store.remove(key,v,action,reason),
   payment:(key,v)=>store.payment(key,v),
   details:key=>store.details(key),
   settings:v=>store.saveSettings(v),
@@ -183,9 +184,9 @@ else {
     store=new Store(dbPath)
     ipcMain.handle('studio',async(event,action,args)=>{
       try {
-        if(event.sender!==window.webContents||event.senderFrame!==window.webContents.mainFrame||typeof action!=='string'||!Object.hasOwn(handlers,action)||!Array.isArray(args)||args.length>3) throw Error('Invalid application request.')
+        if(event.sender!==window.webContents||event.senderFrame!==window.webContents.mainFrame||typeof action!=='string'||!Object.hasOwn(handlers,action)||!Array.isArray(args)||args.length>4) throw Error('Invalid application request.')
         const value=await handlers[action](...args)
-        if(['customer','product','save','payment','settings'].includes(action)) databaseChanged=true
+        if(['customer','product','save','remove','payment','settings'].includes(action)) databaseChanged=true
         return {ok:true,value}
       } catch(error) {return {ok:false,error:error instanceof Error?error.message:'Operation failed.'}}
     })

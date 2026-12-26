@@ -38,6 +38,7 @@ function product(value:unknown,required:boolean):Product {
   decimal(gst,'GST',100,2,!required)
   return {name:text(x.name,250),description:text(x.description,15000),part:text(x.part,100),hsn:text(x.hsn,30),rate,gst}
 }
+export const SCHEMA_VERSION=2
 export type Stored = Invoice & {id:number; version:number; total:number; received:number}
 export class Store {
   db:DatabaseSync
@@ -45,7 +46,7 @@ export class Store {
     this.db=new DatabaseSync(path)
     this.db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA journal_mode=DELETE')
     const version=Number(this.db.prepare('PRAGMA user_version').get()?.user_version)
-    if(version>1) throw Error('This database requires a newer version of Invoice Studio.')
+    if(version>SCHEMA_VERSION) throw Error('This database requires a newer version of Invoice Studio.')
     if(version===0) this.db.exec(`BEGIN;
       CREATE TABLE settings(id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL);
       CREATE TABLE customers(id INTEGER PRIMARY KEY, data TEXT NOT NULL);
@@ -56,6 +57,10 @@ export class Store {
       CREATE TABLE revisions(id INTEGER PRIMARY KEY, invoice_id INTEGER NOT NULL REFERENCES invoices(id), changed_at TEXT NOT NULL, reason TEXT NOT NULL, data TEXT NOT NULL);
       CREATE INDEX revisions_invoice ON revisions(invoice_id);
       PRAGMA user_version=1; COMMIT;`)
+    if(version<2) this.db.exec(`BEGIN;
+      ALTER TABLE invoices ADD COLUMN removed_at TEXT;
+      ALTER TABLE invoices ADD COLUMN void_reason TEXT;
+      PRAGMA user_version=2; COMMIT;`)
   }
   tx<T>(fn:()=>T):T {
     this.db.exec('BEGIN IMMEDIATE')
@@ -96,14 +101,14 @@ export class Store {
   }
   list():Stored[] {
     return this.db.prepare(`SELECT i.*, COALESCE(p.received,0) received FROM invoices i
-      LEFT JOIN (SELECT invoice_id,SUM(amount) received FROM payments GROUP BY invoice_id) p ON p.invoice_id=i.id ORDER BY i.id DESC`).all().map(r=>this.deserialize(r))
+      LEFT JOIN (SELECT invoice_id,SUM(amount) received FROM payments GROUP BY invoice_id) p ON p.invoice_id=i.id WHERE i.removed_at IS NULL OR i.number IS NOT NULL ORDER BY i.id DESC`).all().map(r=>this.deserialize(r))
   }
   private deserialize(r:Record<string,unknown>):Stored {
-    return {...parse(String(r.data)),id:Number(r.id),number:r.number===null?undefined:Number(r.number),version:Number(r.version),total:Number(r.total),received:Number(r.received??0)}
+    return {...parse(String(r.data)),id:Number(r.id),number:r.number===null?undefined:Number(r.number),version:Number(r.version),total:Number(r.total),received:Number(r.received??0),voidedAt:r.removed_at?String(r.removed_at):undefined,voidReason:r.void_reason?String(r.void_reason):undefined}
   }
   get(raw:unknown):Stored {
     const key=id(raw)
-    const r=this.db.prepare('SELECT *, (SELECT COALESCE(SUM(amount),0) FROM payments WHERE invoice_id=?) received FROM invoices WHERE id=?').get(key,key)
+    const r=this.db.prepare('SELECT *, (SELECT COALESCE(SUM(amount),0) FROM payments WHERE invoice_id=?) received FROM invoices WHERE id=? AND (removed_at IS NULL OR number IS NOT NULL)').get(key,key)
     if(!r) throw Error('Invoice no longer exists.')
     return this.deserialize(r)
   }
@@ -127,6 +132,7 @@ export class Store {
     const total=totals(i).total
     return this.tx(()=>{
       const old=x.id===undefined?undefined:this.get(x.id)
+      if(old?.voidedAt) throw Error('Voided invoices cannot be changed.')
       if(old&&old.version!==x.version) throw Error('This invoice changed. Reopen it before saving.')
       if(Boolean(old?.number)!==(action==='revise')) throw Error('Issued invoices can only be changed with a recorded correction.')
       const s=this.settings()
@@ -156,6 +162,21 @@ export class Store {
       return this.get(Number(r.lastInsertRowid))
     })
   }
+  remove(key:unknown,version:unknown,action:unknown,reason:unknown) {
+    if(action!=='delete'&&action!=='void') throw Error('Invalid invoice removal action.')
+    this.tx(()=>{
+      const invoice=this.get(key)
+      if(invoice.version!==version||invoice.voidedAt) throw Error('This invoice changed. Reopen it before continuing.')
+      const when=new Date().toISOString()
+      if(action==='delete'&&!invoice.number) {
+        this.db.prepare("UPDATE invoices SET data='{}',total=0,removed_at=?,version=version+1 WHERE id=?").run(when,invoice.id)
+      } else if(action==='void'&&invoice.number) {
+        this.db.prepare('UPDATE invoices SET removed_at=?,void_reason=?,version=version+1 WHERE id=?').run(when,text(reason,1000,true),invoice.id)
+      } else {
+        throw Error('Drafts can be deleted. Issued invoices can be voided.')
+      }
+    })
+  }
   payment(key:unknown,value:unknown) {
     const x=obj(value)
     const paid=minor(decimal(x.amount,'Payment amount',999999999,2))
@@ -163,6 +184,7 @@ export class Store {
     const note=text(x.note,1000)
     return this.tx(()=>{
       const i=this.get(key)
+      if(i.voidedAt) throw Error('Payments cannot be added to a voided invoice.')
       if(!i.number||paid<=0||paid>i.total-i.received) throw Error('Enter a positive payment up to the outstanding amount on an issued invoice.')
       this.db.prepare('INSERT INTO payments(invoice_id,date,amount,note) VALUES(?,?,?,?)').run(i.id,day,paid,note)
       return this.get(i.id)

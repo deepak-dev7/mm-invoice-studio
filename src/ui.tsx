@@ -15,7 +15,7 @@ async function call<T=unknown>(action:string,...args:unknown[]):Promise<T>{
 }
 const fresh=(s:Settings):Invoice=>({date:today(),due:'',customer:blankCustomer(),po:'',dc:'',terms:s.terms,igst:false,items:[blankItem(s.gst)]})
 const money=(n:number)=>'₹'+amount(n)
-const status=(i:Stored)=>!i.number?'Draft':i.received>=i.total?'Paid':i.received?'Partially paid':'Unpaid'
+const status=(i:Stored)=>i.voidedAt?'Voided':!i.number?'Draft':i.received>=i.total?'Paid':i.received?'Partially paid':'Unpaid'
 const norm=(s:string)=>s.toLocaleLowerCase()
 const routes=['Dashboard','New invoice','Invoice history','Customers','Products','Reports','Settings'] as const
 type Route=typeof routes[number]
@@ -84,6 +84,8 @@ function App(){
   const [invoice,setInvoice]=useState<Invoice>(()=>fresh(defaults))
   const [dirty,setDirty]=useState(false)
   const [revising,setRevising]=useState(false)
+  const [voiding,setVoiding]=useState(false)
+  const [historyStatus,setHistoryStatus]=useState('all')
   const [reason,setReason]=useState('')
   const [details,setDetails]=useState<Detail>({payments:[],revisions:[]})
   const [snapshot,setSnapshot]=useState<Stored>()
@@ -113,14 +115,14 @@ function App(){
   function leave(){return !dirty||window.confirm('Discard unsaved invoice changes?')}
   function nav(next:Route){
     if(!leave())return
-    setDirty(false);setRevising(false);setReason('');setSnapshot(undefined);setRoute(next);setNotice(undefined);setMaster(undefined)
+    setDirty(false);setRevising(false);setVoiding(false);setReason('');setSnapshot(undefined);setRoute(next);setNotice(undefined);setMaster(undefined)
     if(next==='New invoice'){setInvoice(fresh(data.settings));setDetails({payments:[],revisions:[]})}
-    if(next==='Invoice history'||next==='Customers'||next==='Products'){setQuery('');filterCustomer(undefined);setRange({from:'',to:''})}
+    if(next==='Invoice history'||next==='Customers'||next==='Products'){setHistoryStatus('all');setQuery('');filterCustomer(undefined);setRange({from:'',to:''})}
     if(next==='Settings'){setSettings(data.settings);void call<typeof printers>('printers').then(setPrinters).catch(e=>message(e.message,true))}
   }
   function view(i:Stored,force=false){
     if(!force&&!leave())return
-    setInvoice(i);setRoute('New invoice');setDirty(false);setRevising(false);setReason('');setSnapshot(undefined)
+    setInvoice(i);setRoute('New invoice');setDirty(false);setRevising(false);setVoiding(false);setReason('');setSnapshot(undefined)
     setDetails({payments:[],revisions:[]});setPayment({date:today(),amount:'',note:''})
     if(i.number)void call<Detail>('details',i.id).then(setDetails).catch(e=>message(e.message,true))
   }
@@ -138,6 +140,24 @@ function App(){
       const saved=await call<Stored>('save',invoice,mode,reason)
       setDirty(false);view(saved,true);await refresh()
       message(mode==='draft'?'Draft saved.':numberLabel(saved.number)+' saved.')
+    })
+  }
+  function remove(action:'delete'|'void'){
+    if(!stored)return
+    if(action==='void'&&!reason.trim()){message('Enter a reason for voiding this invoice.',true);return}
+    const prompt=action==='delete'?'Permanently delete this draft?':'Void '+numberLabel(stored.number)+'? Its number and payment history will be retained. Voiding does not record a refund.'
+    if(!window.confirm(prompt))return
+    void run(async()=>{
+      await call('remove',stored.id,stored.version,action,reason)
+      const updated=await refresh()
+      setDirty(false);setVoiding(false);setReason('')
+      if(action==='void') {
+        const archived=updated.invoices.find(i=>i.id===stored.id)
+        if(archived)view(archived,true)
+      } else {
+        setInvoice(fresh(updated.settings));setRoute('Invoice history');setHistoryStatus('all');setQuery('');setRange({from:'',to:''});filterCustomer(undefined)
+      }
+      message(action==='delete'?'Draft deleted.':'Invoice voided.')
     })
   }
   function output(mode:'print'|'pdf'|'preview'){
@@ -161,9 +181,10 @@ function App(){
     window.addEventListener('beforeunload',guard)
     return ()=>{window.removeEventListener('keydown',key);window.removeEventListener('beforeunload',guard)}
   })
-  const issued=data.invoices.filter(i=>i.number)
+  const activeInvoices=data.invoices.filter(i=>!i.voidedAt)
+  const issued=activeInvoices.filter(i=>i.number)
   const which=(i:Stored)=> (!range.from||i.date>=range.from)&&(!range.to||i.date<=range.to)
-  const invoiceRows=data.invoices.filter(i=>which(i)&&(!customerFilter||i.customer.id===customerFilter)&&norm([numberLabel(i.number),i.numberText,i.customer.name,i.po,i.dc].join(' ')).includes(norm(query)))
+  const invoiceRows=data.invoices.filter(i=>which(i)&&(historyStatus==='all'||(historyStatus==='voided'?i.voidedAt:!i.voidedAt))&&(!customerFilter||i.customer.id===customerFilter)&&norm([numberLabel(i.number),i.numberText,i.customer.name,i.po,i.dc].join(' ')).includes(norm(query)))
   const previewInvoice=snapshot??invoice
   let preview='', tally:ReturnType<typeof totals>|undefined
   if(route==='New invoice'){
@@ -195,14 +216,14 @@ function App(){
     <div className="page-head"><div><h1>{title}</h1>{route==='Dashboard'&&<p>Billing and payment overview</p>}{route==='New invoice'&&!invoice.number&&<p>Next invoice number <strong>{numberLabel(data.settings.next)}</strong></p>}</div>
     {route==='Dashboard'&&<button className="primary" onClick={()=>nav('New invoice')}><Icon path={icons['New invoice']}/>Create invoice</button>}
     {route==='New invoice'&&<div className="actions">
-      {readonly?<><button onClick={()=>{const {id:_i,number:_n,numberText:_numberText,version:_v,company:_c,...copy}=invoice;setInvoice({...copy,date:today(),due:''});setDirty(true);setDetails({payments:[],revisions:[]});setSnapshot(undefined)}}>Duplicate</button><button onClick={()=>{setRevising(true);setSnapshot(undefined)}}>Correct invoice</button></>:<>{revising?<><button onClick={()=>stored&&view(stored)}>Cancel correction</button><button className="primary" disabled={busy} onClick={()=>void save('revise')}>Save correction</button></>:<><button disabled={busy} onClick={()=>void save('draft')}>Save draft</button><button className="primary" disabled={busy} onClick={()=>void save('issue')}>Issue invoice</button></>}</>}
+      {readonly?<><button onClick={()=>{const {id:_i,number:_n,numberText:_numberText,version:_v,company:_c,voidedAt:_voidedAt,voidReason:_voidReason,...copy}=invoice;setInvoice({...copy,date:today(),due:''});setDirty(true);setVoiding(false);setReason('');setDetails({payments:[],revisions:[]});setSnapshot(undefined)}}>Duplicate</button>{!invoice.voidedAt&&<><button onClick={()=>{setVoiding(false);setReason('');setRevising(true);setSnapshot(undefined)}}>Correct invoice</button><button disabled={busy||voiding} onClick={()=>{setVoiding(true);setReason('')}}>Void invoice</button></>}</>:<>{revising?<><button onClick={()=>stored&&view(stored)}>Cancel correction</button><button className="primary" disabled={busy} onClick={()=>void save('revise')}>Save correction</button></>:<><button disabled={busy} onClick={()=>void save('draft')}>Save draft</button><button className="primary" disabled={busy} onClick={()=>void save('issue')}>Issue invoice</button>{stored&&<button disabled={busy} onClick={()=>remove('delete')}>Delete draft</button>}</>}</>}
       <button disabled={!invoice.id||busy||dirty} onClick={()=>output('preview')}>Print preview</button><button disabled={!invoice.id||busy||dirty} onClick={()=>output('print')}>Print</button><button disabled={!invoice.id||busy||dirty} onClick={()=>output('pdf')}>Export PDF</button>
     </div>}
     </div>
     {notice&&<div role={notice.error?'alert':'status'} className={'notice '+(notice.error?'error':'')}>{notice.message}<button className="plain" onClick={()=>setNotice(undefined)} aria-label="Dismiss message">×</button></div>}
     {route==='Dashboard'&&<>
       <section className="metrics">{[['Total invoices',String(issued.length)],['Total billed',money(sum(issued,i=>i.total))],['Received payments',money(sum(issued,i=>i.received))],['Outstanding',money(sum(issued,i=>i.total-i.received))],["This month’s billing",money(sum(issued.filter(i=>i.date.startsWith(today().slice(0,7))),i=>i.total))]].map(([label,value])=><div className="metric" key={label}><span>{label}</span><strong>{value}</strong></div>)}</section>
-      <section className="panel"><div className="panel-head"><h2>Recent invoices</h2><button className="plain" onClick={()=>nav('Invoice history')}>View invoice history →</button></div><InvoiceTable rows={data.invoices.slice(0,8)} view={view}/>{!data.invoices.length&&<div className="empty-action"><button className="primary" onClick={()=>nav('New invoice')}>Create your first invoice</button></div>}</section>
+      <section className="panel"><div className="panel-head"><h2>Recent invoices</h2><button className="plain" onClick={()=>nav('Invoice history')}>View invoice history →</button></div><InvoiceTable rows={activeInvoices.slice(0,8)} view={view}/>{!activeInvoices.length&&<div className="empty-action"><button className="primary" onClick={()=>nav('New invoice')}>Create your first invoice</button></div>}</section>
     </>}
     {route==='New invoice'&&<div className="editor">
       <div className="entry"><section className="panel padded"><h2>Invoice details</h2><fieldset disabled={readonly} className="form-grid">
@@ -227,9 +248,11 @@ function App(){
       </div></div>)}
       {!readonly&&<button onClick={()=>edit({items:[...invoice.items,blankItem(data.settings.gst)]})} disabled={invoice.items.length>=300}>+ Add item</button>}
       </fieldset></section>
+      {voiding&&<section className="panel padded"><h2>Void invoice</h2><Field label="Reason for voiding" type="area" value={reason} onChange={setReason}/><div className="actions"><button className="primary" disabled={busy} onClick={()=>remove('void')}>Confirm void</button><button onClick={()=>{setVoiding(false);setReason('')}}>Cancel</button></div></section>}
+      {invoice.voidedAt&&<section className="panel padded"><h2>Invoice voided</h2><p>{new Date(invoice.voidedAt).toLocaleString('en-IN')} · {invoice.voidReason}</p></section>}
       {revising&&<section className="panel padded"><h2>Correction reason</h2><Field label="Reason for your records" type="area" value={reason} onChange={setReason}/></section>}
-      {readonly&&stored&&<section className="panel padded"><h2>Payments <span className={'badge '+status(stored).toLowerCase().replaceAll(' ','-')}>{status(stored)}</span></h2><p>Received <strong>{money(stored.received)}</strong> · Balance <strong>{money(stored.total-stored.received)}</strong></p>
-        {stored.total>stored.received&&<form className="form-grid" onSubmit={e=>{e.preventDefault();void run(async()=>{
+      {readonly&&stored&&<section className="panel padded"><h2>Payments <span className={'badge '+status(stored).toLowerCase().replaceAll(' ','-')}>{status(stored)}</span></h2><p>Received <strong>{money(stored.received)}</strong> · Balance <strong>{money(stored.voidedAt?0:stored.total-stored.received)}</strong></p>
+        {!stored.voidedAt&&stored.total>stored.received&&<form className="form-grid" onSubmit={e=>{e.preventDefault();void run(async()=>{
           await call('payment',stored.id,payment);setDetails(await call<Detail>('details',stored.id));await refresh();setPayment({date:today(),amount:'',note:''});message('Payment recorded.')
         })}}>{fields(payment,[['date','Payment date','date'],['amount','Amount received (₹)','number'],['note','Reference or note','area']],(k,v)=>setPayment({...payment,[k]:v}))}<button className="primary" disabled={busy}>Record payment</button></form>}
         {details.payments.map((p,n)=><div className="record" key={n}><span>{p.date} {p.note}</span><strong>{money(p.amount)}</strong></div>)}
@@ -237,7 +260,7 @@ function App(){
       {readonly&&details.revisions.length>0&&<section className="panel padded"><h2>Revision history</h2>{details.revisions.map((r,n)=><div className="record" key={n}><span>Version {r.data.version} · {numberLabel(r.data.number)} · {new Date(r.changed_at).toLocaleString('en-IN')}<br/>{r.reason}</span><button onClick={()=>setSnapshot(r.data)}>Preview</button></div>)}</section>}
       </div><section className="preview"><div className="preview-bar"><strong>{snapshot?'Revision '+snapshot.version:'A4 invoice preview'}</strong>{snapshot?<button onClick={()=>setSnapshot(undefined)}>Current version</button>:<span>{tally?money(tally.total):'Check item values'}</span>}</div>{preview?<Paper html={preview}/>:<div className="empty">Enter valid quantities, rates and tax percentages to preview the invoice.</div>}</section>
     </div>}
-    {route==='Invoice history'&&<section className="panel"><div className="toolbar"><label>Search invoices<input id="history-search" type="search" value={query} placeholder="Invoice, customer, PO or DC" onChange={e=>setQuery(e.target.value)}/></label>{filterDates}<button onClick={()=>{setQuery('');setRange({from:'',to:''});filterCustomer(undefined)}}>Reset</button><button onClick={()=>exportCsv('invoice-records.csv',[['Invoice','Date','Due date','Customer','Address','GSTIN','PO','DC','Terms','Taxable (INR)','CGST (INR)','SGST (INR)','IGST (INR)','Billed (INR)','Received (INR)','Outstanding (INR)','Status'],...invoiceRows.map(i=>{const t=totals(i);return [numberLabel(i.number),i.date,i.due,i.customer.name,i.customer.address,i.customer.gstin,i.po,i.dc,i.terms,...[t.base,t.cgst,t.sgst,t.igst,i.total,i.received,i.total-i.received].map(n=>amount(n).replaceAll(',','')),status(i)]})])}>Export CSV</button></div>
+    {route==='Invoice history'&&<section className="panel"><div className="toolbar"><label>Search invoices<input id="history-search" type="search" value={query} placeholder="Invoice, customer, PO or DC" onChange={e=>setQuery(e.target.value)}/></label>{filterDates}<label>Status<select aria-label="Invoice status" value={historyStatus} onChange={e=>setHistoryStatus(e.target.value)}><option value="all">All invoices</option><option value="active">Exclude voided</option><option value="voided">Voided only</option></select></label><button onClick={()=>{setQuery('');setRange({from:'',to:''});filterCustomer(undefined);setHistoryStatus('all')}}>Reset</button><button onClick={()=>exportCsv('invoice-records.csv',[['Invoice','Date','Due date','Customer','Address','GSTIN','PO','DC','Terms','Taxable (INR)','CGST (INR)','SGST (INR)','IGST (INR)','Billed (INR)','Received (INR)','Outstanding (INR)','Status','Void reason'],...invoiceRows.map(i=>{const t=totals(i);return [numberLabel(i.number),i.date,i.due,i.customer.name,i.customer.address,i.customer.gstin,i.po,i.dc,i.terms,...[t.base,t.cgst,t.sgst,t.igst,i.total,i.received,i.voidedAt?0:i.total-i.received].map(n=>amount(n).replaceAll(',','')),status(i),i.voidReason??'']})])}>Export CSV</button></div>
       {customerFilter&&<div className="panel-head"><span>Customer history · {data.customers.find(c=>c.id===customerFilter)?.name}</span><button className="plain" onClick={()=>filterCustomer(undefined)}>Show all customers</button></div>}
       <InvoiceTable rows={invoiceRows} view={view}/>
     </section>}
