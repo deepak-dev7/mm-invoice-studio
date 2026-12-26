@@ -131,3 +131,21 @@ test('rates entered in paise without a leading zero',()=>{
     assert.throws(()=>totals({...input,items:[{...product,rate:'.',qty:'1'}]}),/non-negative number/)
   } finally {store.db.close()}
 })
+
+test('non-taxable invoices retain item rates without charging GST',()=>{
+  const store=new Store(':memory:')
+  try {
+    const invoice=store.save({...input,igst:true,nonTaxable:true,items:[item,{...item,qty:'1',rate:'10',gst:''}]},'issue')
+    const saved=store.get(invoice.id)
+    assert.equal(saved.nonTaxable,true)
+    assert.equal(saved.igst,false)
+    assert.equal(saved.items[0].gst,'18')
+    assert.equal(saved.total,26031)
+    assert.deepEqual([totals(saved).cgst,totals(saved).sgst,totals(saved).igst],[0,0,0])
+    assert.match(invoiceHtml(saved,defaults),/NON-TAXABLE INVOICE/)
+    assert.match(invoiceHtml(saved,defaults),/GST \(not charged\)/)
+    assert.doesNotMatch(invoiceHtml(saved,defaults),/CGST|SGST|IGST|GST 18%/)
+    assert.throws(()=>store.save({...input,nonTaxable:'true'},'issue'),/Invalid tax treatment/)
+    assert.equal(store.save(input,'issue').total,29537)
+  } finally {store.db.close()}
+})

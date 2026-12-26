@@ -31,11 +31,11 @@ function customer(value:unknown,required:boolean):Customer {
   const x=obj(value)
   return {name:text(x.name,250,required),address:text(x.address,3000),gstin:gstin(x.gstin),...(x.id===undefined?{}:{id:id(x.id)})}
 }
-function product(value:unknown,required:boolean):Product {
+function product(value:unknown,required:boolean,applyGst=true):Product {
   const x=obj(value)
   const rate=text(x.rate,22), gst=text(x.gst,22)
   decimal(rate,'Rate',999999999,4,!required)
-  decimal(gst,'GST',100,2,!required)
+  if(applyGst) decimal(gst,'GST',100,2,!required)
   return {name:text(x.name,250),description:text(x.description,15000),part:text(x.part,100),hsn:text(x.hsn,30),rate,gst}
 }
 export const SCHEMA_VERSION=2
@@ -116,9 +116,11 @@ export class Store {
     if(action!=='draft'&&action!=='issue'&&action!=='revise') throw Error('Invalid save action.')
     const x=obj(value), final=action!=='draft'
     if(typeof x.igst!=='boolean'||!Array.isArray(x.items)||x.items.length>300||!x.items.length) throw Error('Enter between 1 and 300 invoice items.')
-    const i:Invoice={date:date(x.date),due:date(x.due,true),customer:customer(x.customer,final),po:text(x.po),dc:text(x.dc),terms:text(x.terms,1000),igst:x.igst,items:x.items.map(raw=>{
+    if(x.nonTaxable!==undefined&&typeof x.nonTaxable!=='boolean') throw Error('Invalid tax treatment.')
+    const nonTaxable=x.nonTaxable===true
+    const i:Invoice={date:date(x.date),due:date(x.due,true),customer:customer(x.customer,final),po:text(x.po),dc:text(x.dc),terms:text(x.terms,1000),igst:!nonTaxable&&x.igst,...(nonTaxable?{nonTaxable:true}:{}),items:x.items.map(raw=>{
       const item=obj(raw)
-      const p=product(item,final)
+      const p=product(item,final,!nonTaxable)
       const qty=text(item.qty,22)
       const units=decimal(qty,'Quantity',999999,4,!final)
       if(final&&(!p.name&&!p.description||units.lte(0))) throw Error('Every item needs a description and positive quantity.')

@@ -15,6 +15,7 @@ async function call<T=unknown>(action:string,...args:unknown[]):Promise<T>{
 }
 const fresh=(s:Settings):Invoice=>({date:today(),due:'',customer:blankCustomer(),po:'',dc:'',terms:s.terms,igst:false,items:[blankItem(s.gst)]})
 const money=(n:number)=>'₹'+amount(n)
+const taxTreatment=(i:Invoice)=>i.nonTaxable?'Non-taxable (No GST)':i.igst?'IGST':'CGST + SGST'
 const status=(i:Stored)=>i.voidedAt?'Voided':!i.number?'Draft':i.received>=i.total?'Paid':i.received?'Partially paid':'Unpaid'
 const norm=(s:string)=>s.toLocaleLowerCase()
 const routes=['Dashboard','New invoice','Invoice history','Customers','Products','Reports','Settings'] as const
@@ -206,7 +207,7 @@ function App(){
     }
     const units=(n:number)=>amount(n).replaceAll(',','')
     if(report==='Outstanding payments')return {head:['Invoice','Customer','Due date','Billed (INR)','Received (INR)','Outstanding (INR)'],rows:rows.filter(i=>i.total>i.received).map(i=>[numberLabel(i.number),i.customer.name,i.due,units(i.total),units(i.received),units(i.total-i.received)])}
-    if(report==='GST summary')return {head:['Invoice','Customer GSTIN','Taxable (INR)','CGST (INR)','SGST (INR)','IGST (INR)','Total (INR)'],rows:rows.map(i=>{const t=totals(i);return [numberLabel(i.number),i.customer.gstin,...[t.base,t.cgst,t.sgst,t.igst,t.total].map(units)]})}
+    if(report==='GST summary')return {head:['Invoice','Customer GSTIN','Tax treatment','Taxable (INR)','Non-taxable (INR)','CGST (INR)','SGST (INR)','IGST (INR)','Total (INR)'],rows:rows.map(i=>{const t=totals(i);return [numberLabel(i.number),i.customer.gstin,taxTreatment(i),...[i.nonTaxable?0:t.base,i.nonTaxable?t.base:0,t.cgst,t.sgst,t.igst,t.total].map(units)]})}
     const label=report==='Daily sales'?'Date':report==='Monthly sales'?'Month':'Customer'
     return {head:[label,'Invoices','Billed (INR)','Received (INR)','Outstanding (INR)'],rows:groupBy(i=>label==='Date'?i.date:label==='Month'?i.date.slice(0,7):i.customer.name+(i.customer.gstin?' · '+i.customer.gstin:'')).map(([key,group])=>[key,group.length,units(sum(group,i=>i.total)),units(sum(group,i=>i.received)),units(sum(group,i=>i.total-i.received))])}
   }
@@ -240,14 +241,14 @@ function App(){
         <Field label="DC number" value={invoice.dc} onChange={dc=>edit({dc})}/>
         <Field label="Payment terms" value={invoice.terms} onChange={terms=>edit({terms})}/>
         <Field label="Due date" type="date" value={invoice.due} onChange={due=>edit({due})}/>
-        <label>Tax treatment<select value={invoice.igst?'igst':'local'} onChange={e=>edit({igst:e.target.value==='igst'})}><option value="local">CGST + SGST</option><option value="igst">IGST</option></select></label>
+        <label>Tax treatment<select aria-label="Tax treatment" value={invoice.nonTaxable?'none':invoice.igst?'igst':'local'} onChange={e=>edit({igst:e.target.value==='igst',nonTaxable:e.target.value==='none'})}><option value="local">CGST + SGST</option><option value="igst">IGST</option><option value="none">No Tax (No GST)</option></select></label>
       </fieldset></section>
       <section className="panel padded"><h2>Line items</h2>
       <fieldset disabled={readonly}>{invoice.items.map((item,n)=><div className="line" key={n}><div className="line-head"><strong>Item {n+1}</strong><span>{tally?money(tally.rows[n].base):'—'}</span>{!readonly&&invoice.items.length>1&&<button className="plain" onClick={()=>edit({items:invoice.items.filter((_,k)=>k!==n)})}>Remove</button>}</div><div className="form-grid">
         <SearchChoice label="Find a saved product" choices={productChoices(data)} onPick={({id:_id,...p})=>editItem(n,p)}/>
         <Field label="Product name" value={item.name} onChange={name=>editItem(n,{name})}/>
         <Field label="Description" value={item.description} type="area" wide onChange={description=>editItem(n,{description})}/>
-        {fields(item,[['part','Part number'],['hsn','HSN / SAC'],['qty','Quantity','number'],['rate','Rate (₹)','number'],['gst','GST (%)','number']],(k,v)=>editItem(n,{[k]:v}))}
+        {fields(item,[['part','Part number'],['hsn','HSN / SAC'],['qty','Quantity','number'],['rate','Rate (₹)','number'],...(invoice.nonTaxable?[]:[['gst','GST (%)','number'] as [string,string,string]])],(k,v)=>editItem(n,{[k]:v}))}
       </div></div>)}
       {!readonly&&<button onClick={()=>edit({items:[...invoice.items,blankItem(data.settings.gst)]})} disabled={invoice.items.length>=300}>+ Add item</button>}
       </fieldset></section>
@@ -263,7 +264,7 @@ function App(){
       {readonly&&details.revisions.length>0&&<section className="panel padded"><h2>Revision history</h2>{details.revisions.map((r,n)=><div className="record" key={n}><span>Version {r.data.version} · {numberLabel(r.data.number)} · {new Date(r.changed_at).toLocaleString('en-IN')}<br/>{r.reason}</span><button onClick={()=>setSnapshot(r.data)}>Preview</button></div>)}</section>}
       </div><section className="preview"><div className="preview-bar"><strong>{snapshot?'Revision '+snapshot.version:'A4 invoice preview'}</strong>{snapshot?<button onClick={()=>setSnapshot(undefined)}>Current version</button>:<span>{tally?money(tally.total):'Check item values'}</span>}</div>{preview?<Paper html={preview}/>:<div className="empty">Enter valid quantities, rates and tax percentages to preview the invoice.</div>}</section>
     </div>}
-    {route==='Invoice history'&&<section className="panel"><div className="toolbar"><label>Search invoices<input id="history-search" type="search" value={query} placeholder="Invoice, customer, PO or DC" onChange={e=>setQuery(e.target.value)}/></label>{filterDates}<label>Status<select aria-label="Invoice status" value={historyStatus} onChange={e=>setHistoryStatus(e.target.value)}><option value="all">All invoices</option><option value="active">Exclude voided</option><option value="voided">Voided only</option></select></label><button onClick={()=>{setQuery('');setRange({from:'',to:''});filterCustomer(undefined);setHistoryStatus('all')}}>Reset</button><button onClick={()=>exportCsv('invoice-records.csv',[['Invoice','Date','Due date','Customer','Address','GSTIN','PO','DC','Terms','Taxable (INR)','CGST (INR)','SGST (INR)','IGST (INR)','Billed (INR)','Received (INR)','Outstanding (INR)','Status','Void reason'],...invoiceRows.map(i=>{const t=totals(i);return [numberLabel(i.number),i.date,i.due,i.customer.name,i.customer.address,i.customer.gstin,i.po,i.dc,i.terms,...[t.base,t.cgst,t.sgst,t.igst,i.total,i.received,i.voidedAt?0:i.total-i.received].map(n=>amount(n).replaceAll(',','')),status(i),i.voidReason??'']})])}>Export CSV</button></div>
+    {route==='Invoice history'&&<section className="panel"><div className="toolbar"><label>Search invoices<input id="history-search" type="search" value={query} placeholder="Invoice, customer, PO or DC" onChange={e=>setQuery(e.target.value)}/></label>{filterDates}<label>Status<select aria-label="Invoice status" value={historyStatus} onChange={e=>setHistoryStatus(e.target.value)}><option value="all">All invoices</option><option value="active">Exclude voided</option><option value="voided">Voided only</option></select></label><button onClick={()=>{setQuery('');setRange({from:'',to:''});filterCustomer(undefined);setHistoryStatus('all')}}>Reset</button><button onClick={()=>exportCsv('invoice-records.csv',[['Invoice','Date','Due date','Customer','Address','GSTIN','PO','DC','Terms','Tax treatment','Taxable (INR)','Non-taxable (INR)','CGST (INR)','SGST (INR)','IGST (INR)','Billed (INR)','Received (INR)','Outstanding (INR)','Status','Void reason'],...invoiceRows.map(i=>{const t=totals(i);return [numberLabel(i.number),i.date,i.due,i.customer.name,i.customer.address,i.customer.gstin,i.po,i.dc,i.terms,taxTreatment(i),...[i.nonTaxable?0:t.base,i.nonTaxable?t.base:0,t.cgst,t.sgst,t.igst,i.total,i.received,i.voidedAt?0:i.total-i.received].map(n=>amount(n).replaceAll(',','')),status(i),i.voidReason??'']})])}>Export CSV</button></div>
       {customerFilter&&<div className="panel-head"><span>Customer history · {data.customers.find(c=>c.id===customerFilter)?.name}</span><button className="plain" onClick={()=>filterCustomer(undefined)}>Show all customers</button></div>}
       {historyVoid&&<form className="padded" onSubmit={e=>{e.preventDefault();remove(historyVoid,'void',true)}}>
         <h2>Void {numberLabel(historyVoid.number)}</h2>
