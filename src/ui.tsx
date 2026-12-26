@@ -45,8 +45,8 @@ function csv(rows:(string|number)[][]) {
     return '"'+(typeof v==='string'&&/^[\s]*[=+\-@\t\r\n]/.test(s)?"'"+s:s).replaceAll('"','""')+'"'
   }).join(',')).join('\r\n')
 }
-function InvoiceTable({rows,view}:{rows:Stored[];view:(i:Stored)=>void}){
-  return <div className="table-scroll"><table><thead><tr><th>Invoice</th><th>Customer</th><th>Date</th><th className="right">Amount</th><th>Status</th><th></th></tr></thead><tbody>{rows.map(i=><tr key={i.id}><td><button className="text-button" onClick={()=>view(i)}>{numberLabel(i.number)}</button></td><td>{i.customer.name||'—'}</td><td>{i.date}</td><td className="right num">{money(i.total)}</td><td><span className={'badge '+status(i).toLowerCase().replaceAll(' ','-')}>{status(i)}</span></td><td><button className="plain" onClick={()=>view(i)}>Open →</button></td></tr>)}</tbody></table>{!rows.length&&<div className="empty">No invoices to display.</div>}</div>
+function InvoiceTable({rows,view,onRemove,busy}:{rows:Stored[];view:(i:Stored)=>void;onRemove?:(i:Stored)=>void;busy?:boolean}){
+  return <div className="table-scroll"><table><thead><tr><th>Invoice</th><th>Customer</th><th>Date</th><th className="right">Amount</th><th>Status</th><th></th></tr></thead><tbody>{rows.map(i=><tr key={i.id}><td><button className="text-button" onClick={()=>view(i)}>{numberLabel(i.number)}</button></td><td>{i.customer.name||'—'}</td><td>{i.date}</td><td className="right num">{money(i.total)}</td><td><span className={'badge '+status(i).toLowerCase().replaceAll(' ','-')}>{status(i)}</span></td><td><div className="actions"><button className="plain" onClick={()=>view(i)}>Open →</button>{onRemove&&!i.voidedAt&&<button className="plain" disabled={busy} onClick={()=>onRemove(i)}>{i.number?'Void invoice':'Delete draft'}</button>}</div></td></tr>)}</tbody></table>{!rows.length&&<div className="empty">No invoices to display.</div>}</div>
 }
 function Paper({html}:{html:string}){
   const element=useRef<HTMLDivElement>(null)
@@ -85,6 +85,7 @@ function App(){
   const [dirty,setDirty]=useState(false)
   const [revising,setRevising]=useState(false)
   const [voiding,setVoiding]=useState(false)
+  const [historyVoid,setHistoryVoid]=useState<Stored>()
   const [historyStatus,setHistoryStatus]=useState('all')
   const [reason,setReason]=useState('')
   const [details,setDetails]=useState<Detail>({payments:[],revisions:[]})
@@ -115,14 +116,14 @@ function App(){
   function leave(){return !dirty||window.confirm('Discard unsaved invoice changes?')}
   function nav(next:Route){
     if(!leave())return
-    setDirty(false);setRevising(false);setVoiding(false);setReason('');setSnapshot(undefined);setRoute(next);setNotice(undefined);setMaster(undefined)
+    setDirty(false);setRevising(false);setVoiding(false);setHistoryVoid(undefined);setReason('');setSnapshot(undefined);setRoute(next);setNotice(undefined);setMaster(undefined)
     if(next==='New invoice'){setInvoice(fresh(data.settings));setDetails({payments:[],revisions:[]})}
     if(next==='Invoice history'||next==='Customers'||next==='Products'){setHistoryStatus('all');setQuery('');filterCustomer(undefined);setRange({from:'',to:''})}
     if(next==='Settings'){setSettings(data.settings);void call<typeof printers>('printers').then(setPrinters).catch(e=>message(e.message,true))}
   }
   function view(i:Stored,force=false){
     if(!force&&!leave())return
-    setInvoice(i);setRoute('New invoice');setDirty(false);setRevising(false);setVoiding(false);setReason('');setSnapshot(undefined)
+    setInvoice(i);setRoute('New invoice');setDirty(false);setRevising(false);setVoiding(false);setHistoryVoid(undefined);setReason('');setSnapshot(undefined)
     setDetails({payments:[],revisions:[]});setPayment({date:today(),amount:'',note:''})
     if(i.number)void call<Detail>('details',i.id).then(setDetails).catch(e=>message(e.message,true))
   }
@@ -142,17 +143,19 @@ function App(){
       message(mode==='draft'?'Draft saved.':numberLabel(saved.number)+' saved.')
     })
   }
-  function remove(action:'delete'|'void'){
-    if(!stored)return
+  function remove(target:Stored|undefined,action:'delete'|'void',fromHistory=false){
+    if(!target)return
     if(action==='void'&&!reason.trim()){message('Enter a reason for voiding this invoice.',true);return}
-    const prompt=action==='delete'?'Permanently delete this draft?':'Void '+numberLabel(stored.number)+'? Its number and payment history will be retained. Voiding does not record a refund.'
+    const prompt=action==='delete'?'Permanently delete this draft?':'Void '+numberLabel(target.number)+'? Its number and payment history will be retained. Voiding does not record a refund.'
     if(!window.confirm(prompt))return
     void run(async()=>{
-      await call('remove',stored.id,stored.version,action,reason)
+      await call('remove',target.id,target.version,action,action==='void'?reason:'')
       const updated=await refresh()
       setDirty(false);setVoiding(false);setReason('')
-      if(action==='void') {
-        const archived=updated.invoices.find(i=>i.id===stored.id)
+      if(fromHistory) {
+        setHistoryVoid(undefined)
+      } else if(action==='void') {
+        const archived=updated.invoices.find(i=>i.id===target.id)
         if(archived)view(archived,true)
       } else {
         setInvoice(fresh(updated.settings));setRoute('Invoice history');setHistoryStatus('all');setQuery('');setRange({from:'',to:''});filterCustomer(undefined)
@@ -216,7 +219,7 @@ function App(){
     <div className="page-head"><div><h1>{title}</h1>{route==='Dashboard'&&<p>Billing and payment overview</p>}{route==='New invoice'&&!invoice.number&&<p>Next invoice number <strong>{numberLabel(data.settings.next)}</strong></p>}</div>
     {route==='Dashboard'&&<button className="primary" onClick={()=>nav('New invoice')}><Icon path={icons['New invoice']}/>Create invoice</button>}
     {route==='New invoice'&&<div className="actions">
-      {readonly?<><button onClick={()=>{const {id:_i,number:_n,numberText:_numberText,version:_v,company:_c,voidedAt:_voidedAt,voidReason:_voidReason,...copy}=invoice;setInvoice({...copy,date:today(),due:''});setDirty(true);setVoiding(false);setReason('');setDetails({payments:[],revisions:[]});setSnapshot(undefined)}}>Duplicate</button>{!invoice.voidedAt&&<><button onClick={()=>{setVoiding(false);setReason('');setRevising(true);setSnapshot(undefined)}}>Correct invoice</button><button disabled={busy||voiding} onClick={()=>{setVoiding(true);setReason('')}}>Void invoice</button></>}</>:<>{revising?<><button onClick={()=>stored&&view(stored)}>Cancel correction</button><button className="primary" disabled={busy} onClick={()=>void save('revise')}>Save correction</button></>:<><button disabled={busy} onClick={()=>void save('draft')}>Save draft</button><button className="primary" disabled={busy} onClick={()=>void save('issue')}>Issue invoice</button>{stored&&<button disabled={busy} onClick={()=>remove('delete')}>Delete draft</button>}</>}</>}
+      {readonly?<><button onClick={()=>{const {id:_i,number:_n,numberText:_numberText,version:_v,company:_c,voidedAt:_voidedAt,voidReason:_voidReason,...copy}=invoice;setInvoice({...copy,date:today(),due:''});setDirty(true);setVoiding(false);setReason('');setDetails({payments:[],revisions:[]});setSnapshot(undefined)}}>Duplicate</button>{!invoice.voidedAt&&<><button onClick={()=>{setVoiding(false);setReason('');setRevising(true);setSnapshot(undefined)}}>Correct invoice</button><button disabled={busy||voiding} onClick={()=>{setVoiding(true);setReason('')}}>Void invoice</button></>}</>:<>{revising?<><button onClick={()=>stored&&view(stored)}>Cancel correction</button><button className="primary" disabled={busy} onClick={()=>void save('revise')}>Save correction</button></>:<><button disabled={busy} onClick={()=>void save('draft')}>Save draft</button><button className="primary" disabled={busy} onClick={()=>void save('issue')}>Issue invoice</button>{stored&&<button disabled={busy} onClick={()=>remove(stored,'delete')}>Delete draft</button>}</>}</>}
       <button disabled={!invoice.id||busy||dirty} onClick={()=>output('preview')}>Print preview</button><button disabled={!invoice.id||busy||dirty} onClick={()=>output('print')}>Print</button><button disabled={!invoice.id||busy||dirty} onClick={()=>output('pdf')}>Export PDF</button>
     </div>}
     </div>
@@ -248,7 +251,7 @@ function App(){
       </div></div>)}
       {!readonly&&<button onClick={()=>edit({items:[...invoice.items,blankItem(data.settings.gst)]})} disabled={invoice.items.length>=300}>+ Add item</button>}
       </fieldset></section>
-      {voiding&&<section className="panel padded"><h2>Void invoice</h2><Field label="Reason for voiding" type="area" value={reason} onChange={setReason}/><div className="actions"><button className="primary" disabled={busy} onClick={()=>remove('void')}>Confirm void</button><button onClick={()=>{setVoiding(false);setReason('')}}>Cancel</button></div></section>}
+      {voiding&&<section className="panel padded"><h2>Void invoice</h2><Field label="Reason for voiding" type="area" value={reason} onChange={setReason}/><div className="actions"><button className="primary" disabled={busy} onClick={()=>remove(stored,'void')}>Confirm void</button><button onClick={()=>{setVoiding(false);setReason('')}}>Cancel</button></div></section>}
       {invoice.voidedAt&&<section className="panel padded"><h2>Invoice voided</h2><p>{new Date(invoice.voidedAt).toLocaleString('en-IN')} · {invoice.voidReason}</p></section>}
       {revising&&<section className="panel padded"><h2>Correction reason</h2><Field label="Reason for your records" type="area" value={reason} onChange={setReason}/></section>}
       {readonly&&stored&&<section className="panel padded"><h2>Payments <span className={'badge '+status(stored).toLowerCase().replaceAll(' ','-')}>{status(stored)}</span></h2><p>Received <strong>{money(stored.received)}</strong> · Balance <strong>{money(stored.voidedAt?0:stored.total-stored.received)}</strong></p>
@@ -262,7 +265,15 @@ function App(){
     </div>}
     {route==='Invoice history'&&<section className="panel"><div className="toolbar"><label>Search invoices<input id="history-search" type="search" value={query} placeholder="Invoice, customer, PO or DC" onChange={e=>setQuery(e.target.value)}/></label>{filterDates}<label>Status<select aria-label="Invoice status" value={historyStatus} onChange={e=>setHistoryStatus(e.target.value)}><option value="all">All invoices</option><option value="active">Exclude voided</option><option value="voided">Voided only</option></select></label><button onClick={()=>{setQuery('');setRange({from:'',to:''});filterCustomer(undefined);setHistoryStatus('all')}}>Reset</button><button onClick={()=>exportCsv('invoice-records.csv',[['Invoice','Date','Due date','Customer','Address','GSTIN','PO','DC','Terms','Taxable (INR)','CGST (INR)','SGST (INR)','IGST (INR)','Billed (INR)','Received (INR)','Outstanding (INR)','Status','Void reason'],...invoiceRows.map(i=>{const t=totals(i);return [numberLabel(i.number),i.date,i.due,i.customer.name,i.customer.address,i.customer.gstin,i.po,i.dc,i.terms,...[t.base,t.cgst,t.sgst,t.igst,i.total,i.received,i.voidedAt?0:i.total-i.received].map(n=>amount(n).replaceAll(',','')),status(i),i.voidReason??'']})])}>Export CSV</button></div>
       {customerFilter&&<div className="panel-head"><span>Customer history · {data.customers.find(c=>c.id===customerFilter)?.name}</span><button className="plain" onClick={()=>filterCustomer(undefined)}>Show all customers</button></div>}
-      <InvoiceTable rows={invoiceRows} view={view}/>
+      {historyVoid&&<form className="padded" onSubmit={e=>{e.preventDefault();remove(historyVoid,'void',true)}}>
+        <h2>Void {numberLabel(historyVoid.number)}</h2>
+        <label>Reason for voiding<textarea autoFocus required rows={2} value={reason} onChange={e=>setReason(e.target.value)}/></label>
+        <div className="actions"><button className="primary" disabled={busy}>Confirm void</button><button type="button" disabled={busy} onClick={()=>{setHistoryVoid(undefined);setReason('')}}>Cancel</button></div>
+      </form>}
+      <InvoiceTable rows={invoiceRows} view={view} busy={busy||Boolean(historyVoid)} onRemove={i=>{
+        if(i.number){setNotice(undefined);setReason('');setHistoryVoid(i)}
+        else remove(i,'delete',true)
+      }}/>
     </section>}
     {(route==='Customers'||route==='Products')&&(()=>{
       const customers=route==='Customers'
