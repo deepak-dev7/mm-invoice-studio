@@ -18,7 +18,7 @@ export function parseInvoiceNumber(value:string):number|undefined {
 }
 export function decimal(value:unknown, label:string, max=999999999, places=4, optional=false) {
   if (optional && value === '') return new Decimal(0)
-  if (typeof value !== 'string' || !/^\d+(\.\d+)?$/.test(value) || value.length>22) throw Error(label+' must be a non-negative number.')
+  if (typeof value !== 'string' || !/^(?:\d+|\d*\.\d+)$/.test(value) || value.length>22) throw Error(label+' must be a non-negative number.')
   const d = new Decimal(value)
   if (d.gt(max) || d.decimalPlaces()>places) throw Error(label+' exceeds its allowed range or precision.')
   return d

@@ -118,3 +118,16 @@ test('delete drafts, keep voided invoices and payments, and reserve issued numbe
     assert.equal(store.save(input,'issue').number,41)
   } finally {store.db.close()}
 })
+
+test('rates entered in paise without a leading zero',()=>{
+  const store=new Store(':memory:')
+  try {
+    const product={...item,rate:'.50',gst:'0'}
+    assert.ok(store.master('products',product))
+    const issued=store.save({...input,items:[{...product,qty:'3'}]},'issue')
+    assert.equal(issued.total,150)
+    assert.match(invoiceHtml(issued,defaults),/>0[.]50</)
+    assert.equal(totals({...input,items:[{...product,rate:'.05',qty:'1'}]}).total,5)
+    assert.throws(()=>totals({...input,items:[{...product,rate:'.',qty:'1'}]}),/non-negative number/)
+  } finally {store.db.close()}
+})
