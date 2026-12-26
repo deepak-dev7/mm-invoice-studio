@@ -28,6 +28,18 @@ The installer is unsigned. The installer and executable target 64-bit Windows 10
 | Ctrl+P | Print the saved invoice |
 | Ctrl+F | Search invoices |
 
+## Company ledger and payment monitoring
+
+- **Customers** stores the company master. Use its permanent ID by selecting an existing company when creating an invoice. You can save a new company from the invoice editor. Archive companies you no longer invoice.
+- **Company ledger** shows issued invoices automatically. Use **Add manual entry** for older or externally issued invoices. Enter their original reference and date, add parts, and optionally record historical tax amounts and an initial payment. Historical entries use their own reference and do not advance the automatic sequence.
+- **Payment management** records receipts and allocates them to selected invoices, oldest balances, or available advance. Preview the allocation before confirming. Pending cheques affect balances after clearance. Open payment history to clear or bounce a cheque, reverse or correct a payment, apply advance, unallocate a receipt, or export a receipt PDF.
+- **Opening balance** records earlier debits and credits with an effective date. Use **Apply opening credit** to allocate available credit against open balances. Use the audit history to trace financial changes.
+- **Outstanding payments** and dashboard reminders update from local records. Payment settlement and overdue status are shown separately. Reverse or unallocate payments before voiding or reassigning an invoice.
+- **Export Excel** creates a local workbook with one worksheet per company. Select a company or use the all-company view, choose a period, and export the ledger, outstanding balances, or payment history. Use **Print preview**, **Ledger PDF**, or **Outstanding PDF** from a company. Use the date fields for monthly, financial-year and custom statements.
+- Settings includes reminder days and automatic backup retention. A retention value of zero keeps dated automatic backups indefinitely. Named exports and the pre-upgrade database copy are retained independently.
+
+Before applying the ledger schema, the installer’s application creates a SQLite snapshot named `invoice-studio.sqlite.before-v3` next to the live database. Existing issued invoices without a company ID are linked by their saved customer details, with separate company records created for ambiguous historical identities. Older backups are upgraded on restore.
+
 ## Data and backups
 
 The database is `%APPDATA%\M.M INVOICE STUDIO\invoice-studio.sqlite` for a standard Windows installation. The daily SQLite backup is written on opening the app and refreshed after changes during hourly checks. The default backup folder is `backups` inside the app data directory. You can select another backup folder in Settings.
@@ -54,6 +66,9 @@ Use a current 64-bit Node.js 24 development installation. The first dependency a
 - `src/ui.tsx` contains the React application.
 - `tests/core.test.cjs` and `tests/windows-smoke.cjs` verify the calculation and desktop workflows. The Electron smoke test uses a temporary Windows profile and replaces native file selection with controlled test paths. Its print handoff assertion captures the Windows print invocation.
 ## Verification
+
+Ledger tests cover automatic and historical invoices, duplicate reference checks, company isolation, partial and full allocation, multi-invoice receipts, advances, opening balances, pending and bounced cheques, and native Excel worksheets. The Windows workflow also covers recording historical invoices and payments, and exporting company ledgers to XLSX and PDF.
+
 
 The automated calculation tests cover fractional quantities and rates, mixed GST rates, CGST and SGST rounding, IGST, rupees in words and hidden optional fields. The persistence tests cover SQLite transactions, sequential invoice numbers, drafts, payment history, corrections, restart and backup integrity.
 

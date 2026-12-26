@@ -1,6 +1,6 @@
 {
   "name": "mm-invoice-studio",
-  "version": "1.0.5",
+  "version": "1.1.0",
   "description": "Offline GST billing for M.M Industries",
   "author": "M.M Industries",
   "main": "dist/main.js",
@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "decimal.js": "^10.6.0",
+    "exceljs": "4.4.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   },
@@ -51,6 +52,12 @@
       "deleteAppDataOnUninstall": false,
       "shortcutName": "M.M INVOICE STUDIO",
       "include": "build/installer.nsh"
+    }
+  },
+  "overrides": {
+    "exceljs": {
+      "unzipper": "0.12.5",
+      "uuid": "11.1.1"
     }
   }
 }

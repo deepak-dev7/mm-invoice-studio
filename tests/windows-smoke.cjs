@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict')
-const {mkdirSync,mkdtempSync,readFileSync,rmSync}=require('node:fs')
+const {copyFileSync,existsSync,mkdirSync,mkdtempSync,readFileSync,rmSync}=require('node:fs')
 const {resolve,join,dirname}=require('node:path')
 const {spawnSync}=require('node:child_process')
 const {tmpdir}=require('node:os')
@@ -112,6 +112,8 @@ async function workflow(){
   await page.getByRole('button',{name:'Save correction'}).click()
   await page.getByRole('heading',{name:'Revision history'}).waitFor()
   await page.getByRole('button',{name:'Invoice history',exact:true}).click()
+  const legacyReceipt=(await run('load')).ledger.legacy[0]
+  await run('paymentAction',legacyReceipt.id,{action:'reverse-legacy',date:new Date().toISOString().slice(0,10),reason:'Test refund'})
   await page.getByRole('row').filter({hasText:'INV-000054'}).getByRole('button',{name:'Void invoice',exact:true}).click()
   await page.getByLabel('Reason for voiding').fill('Order canceled')
   await page.getByRole('button',{name:'Confirm void'}).click()
@@ -145,10 +147,10 @@ async function workflow(){
   assert.equal(data.invoices.length,2)
   assert.equal(data.invoices.find(i=>i.id===issued.id).po,'PO-40')
   assert.equal(data.invoices.find(i=>i.id===issued.id).number,54)
-  assert.equal(data.invoices.find(i=>i.id===issued.id).received,25000)
+  assert.equal(data.invoices.find(i=>i.id===issued.id).received,0)
   assert.equal(data.invoices.find(i=>i.id===issued.id).voidReason,'Order canceled')
   const oldBackup=new DatabaseSync(archive)
-  try {oldBackup.exec('ALTER TABLE invoices DROP COLUMN removed_at; ALTER TABLE invoices DROP COLUMN void_reason; PRAGMA user_version=1;')}
+  try {oldBackup.exec('DROP VIEW effective_payments; DROP TABLE credit_allocations; DROP TABLE allocations; DROP TABLE receipts; DROP TABLE opening_balances; DROP TABLE legacy_reversals; DROP TABLE ledger_events; ALTER TABLE invoices DROP COLUMN removed_at; ALTER TABLE invoices DROP COLUMN void_reason; PRAGMA user_version=1;')}
   finally {oldBackup.close()}
   await app.evaluate(({dialog},filename)=>{
     globalThis.restoreDialogMethods={showOpenDialog:dialog.showOpenDialog,showMessageBox:dialog.showMessageBox}
@@ -183,7 +185,34 @@ async function workflow(){
   const reportRow=page.getByRole('row').filter({hasText:'INV-000053'})
   await reportRow.getByText('Non-taxable (No GST)',{exact:true}).waitFor()
   assert.deepEqual((await reportRow.getByRole('cell').allTextContents()).slice(3),['0.00','625.25','0.00','0.00','0.00','625.25'])
+  await page.getByRole('button',{name:'Company ledger',exact:true}).click()
+  const companyRow=page.getByRole('row').filter({hasText:'Automation Components'})
+  await companyRow.getByRole('button',{name:'Add entry',exact:true}).click()
+  await page.getByLabel('Invoice number',{exact:true}).fill('HIST-2026-01')
+  await page.getByLabel('Part name',{exact:true}).fill('Historical assembly')
+  await page.getByLabel('Quantity',{exact:true}).fill('100')
+  await page.getByLabel('Rate',{exact:true}).fill('1')
+  await page.getByRole('button',{name:'Save entry',exact:true}).click()
+  await page.getByRole('status').getByText('Historical invoice saved.').waitFor()
+  await page.getByRole('row').filter({hasText:'HIST-2026-01'}).waitFor()
+  await page.getByRole('button',{name:'+ Record payment',exact:true}).click()
+  await page.getByLabel('Amount received',{exact:true}).fill('20')
+  await page.getByRole('button',{name:'Preview allocation',exact:true}).click()
+  await page.getByRole('button',{name:'Confirm payment',exact:true}).click()
+  await page.getByRole('status').getByText('Payment recorded.').waitFor()
+  const companyId=(await run('load')).customers.find(c=>c.name==='Automation Components').id
+  await saveTo(join(output,'company-ledger.xlsx'),'ledgerOutput','xlsx',companyId,{from:'',to:''},'ledger')
+  await saveTo(join(output,'company-ledger.pdf'),'ledgerOutput','pdf',companyId,{from:'',to:''},'ledger')
+  assert.equal(readFileSync(join(output,'company-ledger.xlsx')).subarray(0,2).toString(),'PK')
+  assert.match(readFileSync(join(output,'company-ledger.pdf')).subarray(0,4).toString(),/^%PDF/)
   await run('backupNow')
+  await app.close();app=undefined
+  copyFileSync(archive,join(profile,'invoice-studio.sqlite'))
+  await launch()
+  const upgraded=await run('load')
+  assert.equal(upgraded.invoices[0].number,52)
+  assert.equal(upgraded.invoices[0].received,25000)
+  assert.ok(existsSync(join(profile,'invoice-studio.sqlite.before-v3')))
   console.log('Windows Electron workflow passed: master data, draft, invoice, preview, PDF, print handoff, CSV, payment, revision, draft deletion, voiding, restart and older-backup restore.')
 }
 workflow().catch(error=>{console.error(error);process.exitCode=1}).finally(async()=>{

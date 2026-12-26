@@ -1,9 +1,13 @@
 import {app,BrowserWindow,dialog,ipcMain,protocol,session} from 'electron'
 import {randomUUID} from 'node:crypto'
-import {copyFileSync,existsSync,mkdirSync,renameSync,rmSync,writeFileSync} from 'node:fs'
+import {copyFileSync,existsSync,mkdirSync,readdirSync,renameSync,rmSync,writeFileSync} from 'node:fs'
 import {dirname,join,resolve} from 'node:path'
 import {backup,DatabaseSync} from 'node:sqlite'
 import {SCHEMA_VERSION,Store,text} from './db'
+import {statement,workbook} from './ledger-export'
+import {companyLedger} from './ledger-model'
+import type {Company,LedgerSnapshot} from './ledger-model'
+import {id,obj,date} from './db'
 import {fillInvoicePage,invoiceHtml,numberLabel,today} from './core'
 
 app.setName('M.M INVOICE STUDIO')
@@ -43,6 +47,16 @@ async function autoBackup() {
     databaseChanged=false
     try {await createBackup(path)} catch(error) {databaseChanged=true;throw error}
   }
+  const retention=Number(store.settings().backupRetention)
+  if(retention>0){
+    const cutoff=new Date(today()+'T00:00:00Z')
+    cutoff.setUTCDate(cutoff.getUTCDate()-retention)
+    const deadline=cutoff.toISOString().slice(0,10)
+    for(const entry of readdirSync(folder,{withFileTypes:true})){
+      const match=/^InvoiceStudio-(\d{4}-\d{2}-\d{2})\.sqlite$/.exec(entry.name)
+      if(entry.isFile()&&match&&match[1]<deadline)rmSync(join(folder,entry.name))
+    }
+  }
   autoBackupError=''
 }
 function restore(path:string) {
@@ -54,10 +68,16 @@ function restore(path:string) {
   try {
     const check=new DatabaseSync(candidate,{readOnly:true})
     try {
+      const version=Number(check.prepare('PRAGMA user_version').get()?.user_version)
       if(check.prepare('PRAGMA integrity_check').get()?.integrity_check!=='ok'||
-        ![1,SCHEMA_VERSION].includes(Number(check.prepare('PRAGMA user_version').get()?.user_version))||
+        ![1,2,SCHEMA_VERSION].includes(version)||
         check.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND name IN ('invoices','customers','products','settings','payments','revisions')").get()?.n!==6||
         check.prepare('PRAGMA foreign_key_check').get()) throw Error('Select a valid Invoice Studio backup.')
+      if(version===SCHEMA_VERSION){
+        const expected=['receipts','opening_balances','allocations','credit_allocations','legacy_reversals','ledger_events']
+        for(const table of expected)check.prepare('SELECT * FROM '+table+' LIMIT 0').columns()
+        check.prepare('SELECT invoice_id,date,amount,note FROM effective_payments LIMIT 0').columns()
+      }
       for(const table of ['settings','customers','products','invoices','revisions']) {
         for(const row of check.prepare('SELECT data FROM '+table).iterate()) JSON.parse(String(row.data))
       }
@@ -86,7 +106,12 @@ function makeWindow(show:boolean,pdfViewer=false) {
 async function documentOutput(key:unknown,mode:'pdf'|'print'|'preview') {
   const invoice=store.get(key)
   const s=store.settings()
+  if(invoice.manualRef)throw Error('Historical records can be exported as part of a company statement.')
   const label=numberLabel(invoice.number)
+  return outputDocument(invoiceHtml(invoice,invoice.company??s),label,mode,false,true)
+}
+async function outputDocument(html:string,label:string,mode:'pdf'|'print'|'preview',landscape:boolean,fillPage=false) {
+  const s=store.settings()
   let filename:string|undefined
   if(mode==='pdf') {
     const result=await dialog.showSaveDialog(window,{title:'Export invoice PDF',defaultPath:join(s.pdfFolder||app.getPath('documents'),label+'.pdf'),filters:[{name:'PDF',extensions:['pdf']}]})
@@ -94,12 +119,12 @@ async function documentOutput(key:unknown,mode:'pdf'|'print'|'preview') {
     filename=result.filePath
   }
   const win=makeWindow(false)
-  const document=documentUrl('text/html; charset=utf-8',invoiceHtml(invoice,invoice.company??s),label+'.html')
+  const document=documentUrl('text/html; charset=utf-8',html,label+'.html')
   try {
     await win.loadURL(document.url)
-    await win.webContents.executeJavaScript('('+fillInvoicePage.toString()+')(document.body)')
+    if(fillPage)await win.webContents.executeJavaScript('('+fillInvoicePage.toString()+')(document.body)')
     if(mode==='preview'||filename) {
-      const bytes=await win.webContents.printToPDF({pageSize:'A4',preferCSSPageSize:true,printBackground:true})
+      const bytes=await win.webContents.printToPDF({pageSize:'A4',preferCSSPageSize:true,printBackground:true,landscape,displayHeaderFooter:landscape,headerTemplate:'<span></span>',footerTemplate:'<div style="font-size:8px;width:100%;text-align:center"><span class="pageNumber"></span> / <span class="totalPages"></span></div>'})
       if(filename) writeFileSync(filename,bytes)
       else {
         const pdf=documentUrl('application/pdf',bytes,label+'.pdf')
@@ -115,7 +140,7 @@ async function documentOutput(key:unknown,mode:'pdf'|'print'|'preview') {
       win.setTitle(label+' | Print preview')
       win.show()
       return await new Promise<boolean>((resolve,reject)=>{
-        win.webContents.print({silent:false,printBackground:true,deviceName:s.printer||undefined,pageSize:'A4',margins:{marginType:'none'}},(success,reason)=>{
+        win.webContents.print({silent:false,printBackground:true,deviceName:s.printer||undefined,pageSize:'A4',landscape,margins:{marginType:'none'}},(success,reason)=>{
           if(success||reason?.toLowerCase().includes('cancel')) resolve(success)
           else reject(Error(reason||'Printing failed.'))
         })
@@ -124,12 +149,46 @@ async function documentOutput(key:unknown,mode:'pdf'|'print'|'preview') {
     return true
   } finally {document.clear();if(!win.isDestroyed()) win.destroy()}
 }
+async function ledgerOutput(mode:unknown,key:unknown,rawPeriod:unknown,rawVariant:unknown){
+  if(mode!=='xlsx'&&mode!=='pdf'&&mode!=='print'&&mode!=='preview')throw Error('Invalid output format.')
+  const period=obj(rawPeriod), range={from:date(period.from,true),to:date(period.to,true)}
+  if(range.from&&range.to&&range.from>range.to)throw Error('Check the statement period.')
+  const variant=text(rawVariant,40,true)
+  if(!['ledger','outstanding','payments'].includes(variant)&&!/^receipt:-?\d+$/.test(variant))throw Error('Invalid statement type.')
+  const selection=key===null?undefined:id(key)
+  const companies=store.master('customers') as Company[]
+  const data={customers:companies,invoices:store.list(),ledger:store.ledger.snapshot() as unknown as LedgerSnapshot}
+  const ledgers=companies.filter(c=>selection===undefined||c.id===selection).map(c=>companyLedger(data,c,range))
+  const settings=store.settings()
+  const name=(ledgers.length===1?ledgers[0].company.name:'All companies').replace(/[^a-zA-Z0-9]+/g,'-').slice(0,60)+'-'+variant.replace(':','-')
+  if(mode==='xlsx'){
+    const r=await dialog.showSaveDialog(window,{title:'Export company ledger',defaultPath:join(app.getPath('documents'),name+'.xlsx'),filters:[{name:'Excel workbook',extensions:['xlsx']}]})
+    if(r.canceled||!r.filePath)return false
+    const bytes=await workbook(ledgers,variant,settings)
+    const temporary=r.filePath+'.'+randomUUID()+'.tmp'
+    try {
+      writeFileSync(temporary,bytes)
+      renameSync(temporary,r.filePath)
+    } catch(error) {
+      if(['EBUSY','EACCES','EPERM'].includes((error as NodeJS.ErrnoException).code??''))throw Error('Close this workbook in Excel or select another destination, then retry export.')
+      throw error
+    } finally {rmSync(temporary,{force:true})}
+    return true
+  }
+  if(ledgers.length!==1)throw Error('Choose a company before generating a statement.')
+  return outputDocument(statement(ledgers[0],variant,settings),name,mode,true)
+}
 const handlers:Record<string,(...args:unknown[])=>unknown>={
-  load:()=>({autoBackupError,settings:store.settings(),customers:store.master('customers'),products:store.master('products'),invoices:store.list()}),
+  load:()=>({autoBackupError,settings:store.settings(),customers:store.master('customers'),products:store.master('products'),invoices:store.list(),ledger:store.ledger.snapshot()}),
   customer:v=>store.master('customers',v),
   product:v=>store.master('products',v),
   save:(v,mode,reason)=>store.save(v,mode,reason),
   remove:(key,v,action,reason)=>store.remove(key,v,action,reason),
+  ledgerOutput:(mode,key,period,variant)=>ledgerOutput(mode,key,period,variant),
+  opening:(key,v)=>store.ledger.opening(key,v),
+  receipt:(key,v)=>store.ledger.receipt(key,v),
+  allocationPreview:(key,v)=>store.ledger.receipt(key,v,true),
+  paymentAction:(key,v)=>store.ledger.paymentAction(key,v),
   payment:(key,v)=>store.payment(key,v),
   details:key=>store.details(key),
   settings:v=>store.saveSettings(v),
@@ -151,7 +210,7 @@ const handlers:Record<string,(...args:unknown[])=>unknown>={
     return true
   },
   backup:async()=>{
-    const r=await dialog.showSaveDialog(window,{defaultPath:join(store.settings().backupFolder||app.getPath('documents'),'InvoiceStudio-'+today()+'.sqlite'),filters:[{name:'SQLite backup',extensions:['sqlite']}]})
+    const r=await dialog.showSaveDialog(window,{defaultPath:join(store.settings().backupFolder||app.getPath('documents'),'InvoiceStudio-manual-'+today()+'.sqlite'),filters:[{name:'SQLite backup',extensions:['sqlite']}]})
     if(r.canceled||!r.filePath) return false
     await createBackup(r.filePath)
     return true
@@ -182,12 +241,20 @@ else {
     const folder=app.getPath('userData')
     mkdirSync(folder,{recursive:true})
     dbPath=join(folder,'invoice-studio.sqlite')
+    if(existsSync(dbPath)){
+      const prior=new DatabaseSync(dbPath,{readOnly:true})
+      try {
+        const version=Number(prior.prepare('PRAGMA user_version').get()?.user_version)
+        const migrationBackup=dbPath+'.before-v'+SCHEMA_VERSION
+        if(version>0&&version<SCHEMA_VERSION&&!existsSync(migrationBackup))await backup(prior,migrationBackup)
+      } finally {prior.close()}
+    }
     store=new Store(dbPath)
     ipcMain.handle('studio',async(event,action,args)=>{
       try {
         if(event.sender!==window.webContents||event.senderFrame!==window.webContents.mainFrame||typeof action!=='string'||!Object.hasOwn(handlers,action)||!Array.isArray(args)||args.length>4) throw Error('Invalid application request.')
         const value=await handlers[action](...args)
-        if(['customer','product','save','remove','payment','settings'].includes(action)) databaseChanged=true
+        if(['customer','product','save','remove','payment','settings','opening','receipt','paymentAction'].includes(action)) databaseChanged=true
         return {ok:true,value}
       } catch(error) {return {ok:false,error:error instanceof Error?error.message:'Operation failed.'}}
     })

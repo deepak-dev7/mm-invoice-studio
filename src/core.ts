@@ -1,12 +1,12 @@
 import Decimal from 'decimal.js'
 import {logo} from './branding'
 Decimal.set({precision: 40, rounding: Decimal.ROUND_HALF_UP})
-export type Customer = {id?: number; name:string; address:string; gstin:string}
+export type Customer = {id?: number; name:string; address:string; gstin:string; shipping?:string; contact?:string; phone?:string; email?:string; state?:string; stateCode?:string; terms?:string; creditDays?:string; notes?:string; inactive?:boolean}
 export type Item = {name:string; description:string; part:string; hsn:string; qty:string; rate:string; gst:string}
 export type Product = Omit<Item,'qty'> & {id?:number}
-export const defaults = {company:'M.M INDUSTRIES',address:'No. 9/112, Manali New Town, Tiruvottiyur,\nChennai, Tamil Nadu - 600019, India',mobile:'9025520428',email:'mmindustries2026@gmail.com',gstin:'33ILEPM2497G1ZU',logo,bank:'HDFC Bank Ltd.',holder:'',account:'50200108130101',ifsc:'HDFC0002064',branch:'02064',accountType:'Current',next:40,gst:'18',terms:'',pdfFolder:'',backupFolder:'',printer:''}
+export const defaults = {company:'M.M INDUSTRIES',address:'No. 9/112, Manali New Town, Tiruvottiyur,\nChennai, Tamil Nadu - 600019, India',mobile:'9025520428',email:'mmindustries2026@gmail.com',gstin:'33ILEPM2497G1ZU',logo,bank:'HDFC Bank Ltd.',holder:'',account:'50200108130101',ifsc:'HDFC0002064',branch:'02064',accountType:'Current',next:40,gst:'18',terms:'',reminderDays:'7',backupRetention:'90',pdfFolder:'',backupFolder:'',printer:''}
 export type Settings = typeof defaults
-export type Invoice = {id?:number; version?:number; number?:number; numberText?:string; voidedAt?:string; voidReason?:string; date:string; due:string; customer:Customer; po:string; dc:string; terms:string; igst:boolean; nonTaxable?:boolean; items:Item[]; company?:Settings}
+export type Invoice = {id?:number; version?:number; number?:number; numberText?:string; manualRef?:string; source?:'Manual'|'Imported'; notes?:string; taxOverride?:{cgst:number;sgst:number;igst:number}; adjustments?:{charges:number;discount:number;roundOff:number}; voidedAt?:string; voidReason?:string; date:string; due:string; customer:Customer; po:string; dc:string; terms:string; igst:boolean; nonTaxable?:boolean; items:Item[]; company?:Settings}
 export const blankCustomer = ():Customer => ({name:'',address:'',gstin:''})
 export const blankItem = (gst='18'):Item => ({name:'',description:'',part:'',hsn:'',qty:'1',rate:'',gst})
 export const today = () => new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10)
@@ -28,7 +28,7 @@ export const minor = (d:Decimal) => {
   if (!Number.isSafeInteger(n)) throw Error('Amount is too large.')
   return n
 }
-export function totals(invoice:Pick<Invoice,'items'|'igst'|'nonTaxable'>) {
+export function totals(invoice:Pick<Invoice,'items'|'igst'|'nonTaxable'|'taxOverride'|'adjustments'>) {
   const rows = invoice.items.map(i => {
     const base = minor(decimal(i.qty,'Quantity',999999,4,true).times(decimal(i.rate,'Rate',999999999,4,true)))
     const tax = invoice.nonTaxable ? 0 : minor(new Decimal(base).times(decimal(i.gst,'GST',100,2,true)).div(10000))
@@ -36,15 +36,15 @@ export function totals(invoice:Pick<Invoice,'items'|'igst'|'nonTaxable'>) {
     return {base,cgst,sgst:invoice.igst?0:tax-cgst,igst:invoice.igst?tax:0}
   })
   const sum = (k:keyof typeof rows[number]) => rows.reduce((n,r)=>n+r[k],0)
-  const base=sum('base'), cgst=sum('cgst'), sgst=sum('sgst'), igst=sum('igst')
-  const total=base+cgst+sgst+igst
-  if (!Number.isSafeInteger(total)) throw Error('Invoice total is too large.')
+  const base=sum('base'), cgst=invoice.taxOverride?.cgst??sum('cgst'), sgst=invoice.taxOverride?.sgst??sum('sgst'), igst=invoice.taxOverride?.igst??sum('igst')
+  const total=base+cgst+sgst+igst+(invoice.adjustments?.charges??0)-(invoice.adjustments?.discount??0)+(invoice.adjustments?.roundOff??0)
+  if (!Number.isSafeInteger(total)||total<0) throw Error('Invoice total must be non-negative and within the allowed range.')
   return {rows,base,cgst,sgst,igst,total}
 }
 const indian = new Intl.NumberFormat('en-IN')
 export const amount = (n:number) => {
-  const paise=BigInt(n)
-  return indian.format(paise/100n)+'.'+String(paise%100n).padStart(2,'0')
+  const paise=BigInt(Math.abs(n))
+  return (n<0?'-':'')+indian.format(paise/100n)+'.'+String(paise%100n).padStart(2,'0')
 }
 const ones='Zero One Two Three Four Five Six Seven Eight Nine Ten Eleven Twelve Thirteen Fourteen Fifteen Sixteen Seventeen Eighteen Nineteen'.split(' ')
 const tens='Zero Ten Twenty Thirty Forty Fifty Sixty Seventy Eighty Ninety'.split(' ')
