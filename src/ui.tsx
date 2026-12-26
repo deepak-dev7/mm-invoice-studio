@@ -1,6 +1,6 @@
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
-import {amount,blankCustomer,blankItem,defaults,invoiceHtml,numberLabel,parseInvoiceNumber,today,totals} from './core'
+import {amount,blankCustomer,blankItem,defaults,fillInvoicePage,invoiceHtml,numberLabel,parseInvoiceNumber,today,totals} from './core'
 import type {Customer,Invoice,Item,Product,Settings} from './core'
 import type {Stored} from './db'
 import './ui.css'
@@ -63,6 +63,7 @@ function Paper({html}:{html:string}){
     sheet.className='invoice-sheet'
     sheet.append(...parsed.body.childNodes)
     shadow.replaceChildren(styles,sheet)
+    fillInvoicePage(sheet)
     const measure=()=>{
       const scale=Math.min(1,Math.max(.1,(container.clientWidth-2)/794))
       const height=Math.max(1123,Math.ceil(sheet.offsetHeight))

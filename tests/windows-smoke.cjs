@@ -66,6 +66,9 @@ async function workflow(){
   await page.getByRole('heading',{name:'INV-000052'}).waitFor()
   const preview=page.locator('.paper-viewport')
   await preview.getByText('TAX INVOICE',{exact:true}).waitFor()
+  const footerEdge=await preview.locator('.footer').evaluate(footer=>footer.offsetTop+footer.offsetHeight)
+  assert.ok(footerEdge>1070&&footerEdge<1090,'Single-page invoice footer should be near the A4 bottom margin')
+  assert.ok(await preview.locator('.spacer').isVisible())
   if(!packaged&&!installed) await page.screenshot({path:join(output,'editor.png')})
   assert.equal(await preview.getByText('DC No.:',{exact:true}).count(),0)
   const issued=(await run('load')).invoices[0]
@@ -73,7 +76,9 @@ async function workflow(){
   assert.equal(issued.customer.name,'Automation Components')
   assert.equal(issued.items[0].part,'SH-140')
   await saveTo(pdf,'pdf',issued.id)
-  assert.equal(readFileSync(pdf).subarray(0,4).toString(),'%PDF')
+  const printed=readFileSync(pdf).toString('latin1')
+  assert.match(printed,/^%PDF/)
+  assert.match(printed,/\/Count 1\b/,'A short invoice must stay on one A4 page')
   assert.equal(await run('preview',issued.id),true)
   const pdfViewer=app.windows().find(w=>w!==page&&w.url().endsWith('.pdf'))
   assert.ok(pdfViewer,'Paginated preview window did not open')
@@ -129,6 +134,7 @@ async function workflow(){
   await page.getByRole('button',{name:'INV-000054',exact:true}).waitFor()
   const copy=await run('save',{...issued,id:undefined,version:undefined,number:undefined,dc:'DC-41',items:Array.from({length:45},(_,n)=>({...issued.items[0],name:'Item '+(n+1),description:('Long description of machining steps and inspection requirements. ').repeat(7)}))},'issue')
   await saveTo(longPdf,'pdf',copy.id)
+  assert.ok([...readFileSync(longPdf).toString('latin1').matchAll(/\/Count (\d+)\b/g)].some(match=>Number(match[1])>1),'Long invoices must paginate')
   await app.close();app=undefined
   if(installed&&process.env.INVOICE_STUDIO_TEST_SETUP){
     const reinstall=spawnSync(process.env.INVOICE_STUDIO_TEST_SETUP,['/S','/D='+dirname(installed)],{windowsHide:true,timeout:120000})

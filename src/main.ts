@@ -4,7 +4,7 @@ import {copyFileSync,existsSync,mkdirSync,renameSync,rmSync,writeFileSync} from 
 import {dirname,join,resolve} from 'node:path'
 import {backup,DatabaseSync} from 'node:sqlite'
 import {SCHEMA_VERSION,Store,text} from './db'
-import {invoiceHtml,numberLabel,today} from './core'
+import {fillInvoicePage,invoiceHtml,numberLabel,today} from './core'
 
 app.setName('M.M INVOICE STUDIO')
 app.commandLine.appendSwitch('disable-background-networking')
@@ -97,6 +97,7 @@ async function documentOutput(key:unknown,mode:'pdf'|'print'|'preview') {
   const document=documentUrl('text/html; charset=utf-8',invoiceHtml(invoice,invoice.company??s),label+'.html')
   try {
     await win.loadURL(document.url)
+    await win.webContents.executeJavaScript('('+fillInvoicePage.toString()+')(document.body)')
     if(mode==='preview'||filename) {
       const bytes=await win.webContents.printToPDF({pageSize:'A4',preferCSSPageSize:true,printBackground:true})
       if(filename) writeFileSync(filename,bytes)
