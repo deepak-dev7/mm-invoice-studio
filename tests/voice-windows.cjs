@@ -64,7 +64,9 @@ async function run(){
     await page.getByRole('heading',{name:'Dashboard',exact:true}).waitFor()
     await page.evaluate(()=>Object.defineProperty(navigator.mediaDevices,'getUserMedia',{configurable:true,value:()=>Promise.reject(new DOMException('Missing device','NotFoundError'))}))
     await page.getByRole('button',{name:'Start microphone',exact:true}).click()
-    await page.getByRole('alert').getByText(/Microphone unavailable/).waitFor()
+    const microphoneError=page.locator('#voice-panel [role=alert]')
+    await microphoneError.waitFor({timeout:10000})
+    assert.match(await microphoneError.textContent(),/Microphone unavailable/)
 
     assert.ok((await call('customer',{name:'ABC Industries',address:'Chennai',gstin:''})).ok)
     assert.ok((await call('product',{name:'Steel rods',description:'',part:'',hsn:'',rate:'250',gst:'18'})).ok)
