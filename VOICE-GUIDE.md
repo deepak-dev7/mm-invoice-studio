@@ -43,7 +43,7 @@ Both speech models are multilingual and run on the CPU. The waveform is live whi
 
 On Windows x64, run `npm ci` followed by `npm run package`. The first build downloads pinned, redistributable voice resources. The installer includes whisper.cpp 1.8.3, quantized Small and Base Whisper models, Piper and its English and Tamil voice models, eSpeak NG 1.52.0, third-party notices and source archives, and the Microsoft x64 Visual C++ runtime DLLs. See the [Piper voice notice](build/piper-voices-NOTICE.txt) for attribution. If necessary, point `INVOICE_VC_RUNTIME_DIR` at the licensed x64 redistributable DLL directory on a build host. No downloads or development tools are required on the billing computer.
 
-The models occupy 249,793,112 bytes together. Small is 190,085,487 bytes and Base is 59,707,625 bytes.
+The Whisper models occupy 249,793,112 bytes together. Small is 190,085,487 bytes and Base is 59,707,625 bytes. The tested 1.0.6 installer is 537.7 MiB. The installed program files occupy 848.4 MiB, including 481.6 MiB for voice resources. Business data and backups are stored separately.
 
 - `npm test` runs existing billing and new voice tests. Set `INVOICE_STUDIO_TEST_VOICE` to the absolute staged voice resource folder to include local English and Tamil synthesized-audio recognition.
 - `npm run test:windows` runs the original desktop billing workflow.
