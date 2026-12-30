@@ -16,7 +16,7 @@ export const id = (value:unknown):number => {
   if(typeof value!=='number'||!Number.isSafeInteger(value)||value<1) throw Error('Invalid record ID or number.')
   return value
 }
-const date = (value:unknown,optional=false) => {
+export const date = (value:unknown,optional=false) => {
   const s=text(value,10,!optional)
   if(!s&&optional) return s
   if(!/^\d{4}-\d{2}-\d{2}$/.test(s)||!Number.isFinite(Date.parse(s))||new Date(s).toISOString().slice(0,10)!==s) throw Error('Enter a valid date.')

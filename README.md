@@ -4,6 +4,8 @@ An offline Windows desktop application for M.M Industries. The x64 installer bun
 
 ## Install and open
 
+Version 1.0.4 adds a local voice assistant to the `v1.0.3-paise.4` release. Open **Voice assistant** in the top bar, then select **Start microphone** or press **F8**. Review the transcript before running the command. See the [voice guide](VOICE-GUIDE.md) for setup, command examples, and microphone troubleshooting.
+
 1. Run `release/M.M-Invoice-Studio-Setup.exe`. Choose the installation folder and finish the setup wizard.
 2. Open **M.M INVOICE STUDIO** from the Desktop or Start menu.
 3. In **Settings**, check the company, GSTIN and HDFC account information against your current records. These fields and the logo come from the supplied invoice template. Set your preferred printer, payment terms and folders as needed.

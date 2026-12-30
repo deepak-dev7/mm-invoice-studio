@@ -13,7 +13,7 @@ const pdf=join(output,'generated.pdf')
 const longPdf=join(output,'multipage.pdf')
 const csv=join(profile,'invoices.csv')
 const packaged=process.argv.includes('--packaged')
-const installed=process.env.INVOICE_STUDIO_TEST_EXE
+let installed=process.env.INVOICE_STUDIO_TEST_EXE
 let app,page
 async function launch(){
   app=await electron.launch({executablePath:installed||(packaged?resolve('release/win-unpacked/MMInvoiceStudio.exe'):require('electron')),args:[...(packaged||installed?[]:[resolve('.')]),'--user-data-dir='+profile],timeout:30000})
@@ -128,6 +128,7 @@ async function workflow(){
     const reinstall=spawnSync(process.env.INVOICE_STUDIO_TEST_SETUP,['/S','/D='+dirname(installed)],{windowsHide:true,timeout:120000})
     assert.equal(reinstall.status,0,reinstall.error?.message||String(reinstall.stderr))
   }
+  if(installed&&process.env.INVOICE_STUDIO_TEST_UPGRADE_EXE)installed=process.env.INVOICE_STUDIO_TEST_UPGRADE_EXE
   await launch()
   let data=await run('load')
   assert.equal(data.invoices.length,1)

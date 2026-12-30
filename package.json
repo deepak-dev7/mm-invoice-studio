@@ -1,15 +1,17 @@
 {
   "name": "mm-invoice-studio",
-  "version": "1.0.3-paise.4",
+  "version": "1.0.4",
   "description": "Offline GST billing for M.M Industries",
   "author": "M.M Industries",
   "main": "dist/main.js",
   "scripts": {
     "build": "tsc --noEmit && node build.mjs",
     "start": "electron .",
-    "test": "npm run build && node --test tests/core.test.cjs",
-    "package": "npm run build && electron-builder --win nsis --x64",
-    "test:windows": "node tests/windows-smoke.cjs"
+    "test": "npm run build && node --test tests/core.test.cjs tests/voice.test.cjs",
+    "package": "npm run prepare:voice && npm run build && electron-builder --win nsis --x64",
+    "test:windows": "node tests/windows-smoke.cjs",
+    "prepare:voice": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File build/prepare-voice.ps1",
+    "test:voice:windows": "node tests/voice-windows.cjs"
   },
   "dependencies": {
     "decimal.js": "^10.6.0",
@@ -51,6 +53,24 @@
       "deleteAppDataOnUninstall": false,
       "shortcutName": "M.M INVOICE STUDIO",
       "include": "build/installer.nsh"
-    }
+    },
+    "extraResources": [
+      {
+        "from": "voice-runtime",
+        "to": "voice",
+        "filter": [
+          "whisper-cli.exe",
+          "whisper.dll",
+          "ggml*.dll",
+          "ggml-*-q5_1.bin",
+          "msvcp140.dll",
+          "vcruntime140*.dll",
+          "vcomp140.dll",
+          "espeak/**/*",
+          "*.txt",
+          "*.tar.gz"
+        ]
+      }
+    ]
   }
 }
