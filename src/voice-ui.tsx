@@ -2,8 +2,8 @@ import {useEffect,useRef,useState} from 'react'
 import type {VoiceReply} from './voice-session'
 import type {VoiceLanguage} from './voice-runtime'
 
-type Prefs={input:VoiceLanguage;response:VoiceLanguage;model:'small'|'base';threads:number;speed:number;volume:number;spoken:boolean;shortcut:string;device:string;microphone:boolean}
-const defaults:Prefs={input:'auto',response:'auto',model:'small',threads:4,speed:1,volume:0.75,spoken:false,shortcut:'F8',device:'',microphone:true}
+type Prefs={input:VoiceLanguage;response:VoiceLanguage;model:'small'|'base';threads:number;speed:number;volume:number;spoken:boolean;shortcut:string;device:string;microphone:boolean;assistant:boolean}
+const defaults:Prefs={input:'auto',response:'auto',model:'small',threads:4,speed:1,volume:0.75,spoken:false,shortcut:'F8',device:'',microphone:true,assistant:false}
 const storageKey='invoice-voice-settings'
 function settings():Prefs{
   try{
@@ -13,7 +13,7 @@ function settings():Prefs{
       threads:[1,2,4,8].includes(value.threads)?value.threads:4,speed:value.speed>=0.6&&value.speed<=1.5?value.speed:1,
       volume:value.volume>=0&&value.volume<=1?value.volume:0.75,spoken:value.spoken===true,
       shortcut:['F8','F9','F10','Off'].includes(value.shortcut)?value.shortcut:'F8',
-      device:typeof value.device==='string'?value.device:'',microphone:value.microphone!==false}
+      device:typeof value.device==='string'?value.device:'',microphone:value.microphone!==false,assistant:value.assistant===true}
   }catch{return defaults}
 }
 type Capture={stream:MediaStream;context:AudioContext;frames:{pcm:Int16Array;energy:number}[];timer:number;node:AudioWorkletNode;heard:boolean;peak:number}
@@ -21,6 +21,15 @@ type Phase='Ready'|'Listening'|'Processing'|'Understanding'|'Executing'|'Error'|
 type Transcript={text:string;language:string;confidence:number}
 type Props={call:<T>(action:string,...args:unknown[])=>Promise<T>;apply:(effect:NonNullable<VoiceReply['effect']>)=>Promise<void>;disabled:boolean;onCancel:()=>void;invoiceId?:number}
 const emptyMeter=Array(24).fill(0) as number[]
+function pcmSamples(frames:Capture['frames'],gain=1){
+  const samples=new Int16Array(frames.reduce((n,frame)=>n+frame.pcm.length,0))
+  let offset=0
+  for(const {pcm} of frames){
+    samples.set(gain===1?pcm:Int16Array.from(pcm,s=>Math.max(-32768,Math.min(32767,Math.round(s*gain)))),offset)
+    offset+=pcm.length
+  }
+  return samples
+}
 
 export function VoiceAssistant({call,apply,disabled,invoiceId,onCancel}:Props){
   const [open,setOpen]=useState(false)
@@ -94,19 +103,20 @@ export function VoiceAssistant({call,apply,disabled,invoiceId,onCancel}:Props){
       if(version===generation.current){stopSpeech();setError('Speech playback is unavailable. The response is shown below.')}
     }
   }
-  async function submit(token?:string){
-    if(disabled||busy.current||capture.current||(!token&&!transcript.trim()))return
+  async function submit(token?:string,dictated?:Transcript){
+    const input=dictated?.text??transcript
+    if(disabled||busy.current||capture.current||(!token&&!input.trim()))return
     busy.current=true
     const version=++generation.current
     stopSpeech();setError('');setPhase(token?'Executing':'Understanding')
     try{
-      const lang=prefs.response==='auto'?(/\p{Script=Tamil}/u.test(transcript)||recognition?.language==='ta'?'ta':'en'):prefs.response
-      const next=token?await call<VoiceReply>('voiceApprove',token):await call<VoiceReply>('voiceSubmit',transcript,lang,invoiceId)
+      const lang=prefs.response==='auto'?(/\p{Script=Tamil}/u.test(input)||(dictated??recognition)?.language==='ta'?'ta':'en'):prefs.response
+      const next=token?await call<VoiceReply>('voiceApprove',token):await call<VoiceReply>('voiceSubmit',input,lang,invoiceId)
       if(version!==generation.current)return
       if(next.effect)await apply(next.effect)
       if(version!==generation.current)return
       setReply(next);setPhase(next.state);setTranscript('');setRecognition(undefined)
-      setHistory(previous=>[...previous,{user:token?'Confirmation':transcript,assistant:next.message}].slice(-16))
+      setHistory(previous=>[...previous,{user:token?'Confirmation':input,assistant:next.message}].slice(-16))
       void speak(next.message,lang,version)
     }catch(cause){if(generation.current===version){setReply(undefined);fail(cause)}}
     finally{busy.current=false}
@@ -114,6 +124,7 @@ export function VoiceAssistant({call,apply,disabled,invoiceId,onCancel}:Props){
   async function finish(){
     const active=release()
     if(!active)return
+    void call('voiceStopPreview').catch(()=>{})
     if(!active.frames.length){fail(Error('The microphone delivered no audio. Check the selected Windows input device.'));return}
     if(active.peak<0.00018){fail(Error('The microphone is sending silence. Check the input device, its mute switch, and the Windows input level.'));return}
     const version=generation.current
@@ -124,18 +135,17 @@ export function VoiceAssistant({call,apply,disabled,invoiceId,onCancel}:Props){
     let last=active.frames.length-1
     while(last>first&&active.frames[last].energy<threshold)last--
     const frames=active.frames.slice(Math.max(0,first-3),last+6)
-    const samples=new Int16Array(frames.reduce((n,frame)=>n+frame.pcm.length,0))
-    let offset=0
     const gain=Math.min(12,Math.max(1,0.08/active.peak))
-    for(const {pcm} of frames){
-      samples.set(gain===1?pcm:Int16Array.from(pcm,s=>Math.max(-32768,Math.min(32767,Math.round(s*gain)))),offset)
-      offset+=pcm.length
-    }
+    const samples=pcmSamples(frames,gain)
     try{
       const result=await call<Transcript>('voiceTranscribe',samples,prefs.model,prefs.input,prefs.threads)
       if(generation.current!==version)return
       if(!result.text||/^\s*[[(].*[)\]]\s*$/.test(result.text))throw Error('No clear transcription. Try a shorter command.')
       setTranscript(result.text);setRecognition(result);setPhase('Ready');requestAnimationFrame(()=>command.current?.focus())
+      if(prefs.assistant&&result.confidence>=0.65){
+        busy.current=false
+        await submit(undefined,result)
+      }
     }catch(cause){if(generation.current===version)fail(cause)}
     finally{busy.current=false}
   }
@@ -162,17 +172,26 @@ export function VoiceAssistant({call,apply,disabled,invoiceId,onCancel}:Props){
       source.connect(node).connect(silence).connect(context.destination)
       const active:Capture={stream,context,frames:[],node,timer:window.setTimeout(()=>void finish(),20000),heard:false,peak:0}
       capture.current=active;pendingStream.current=undefined
-      let quiet=0,loud=0
+      let quiet=0,loud=0,lastPreview=0,decoding=false
       node.port.onmessage=(event:MessageEvent<Float32Array>)=>{
         if(capture.current!==active)return
         const frame=event.data
         const energy=Math.sqrt(frame.reduce((sum,sample)=>sum+sample*sample,0)/frame.length)
         active.peak=Math.max(active.peak,energy)
         const pcm=Int16Array.from(frame,sample=>Math.round(Math.max(-1,Math.min(1,sample))*32767))
-        if(energy>=0.0025){loud++;quiet=0;if(loud>=2)active.heard=true}else quiet++
+        if(energy>=Math.max(0.00035,active.peak*0.11)){loud++;quiet=0;if(loud>=2)active.heard=true}else quiet++
         active.frames.push({pcm,energy})
         setMeter(values=>[...values.slice(1),Math.min(1,Math.sqrt(energy)*2)])
-        if(active.frames.length>=312||active.heard&&quiet>=26)void finish()
+        if(active.frames.length>=312||active.heard&&quiet>=26){void finish();return}
+        const frameCount=active.frames.length
+        if(prefs.assistant&&active.heard&&!decoding&&quiet<4&&frameCount-lastPreview>=28){
+          lastPreview=frameCount;decoding=true
+          const first=active.frames.findIndex(frame=>frame.energy>=0.00018)
+          const sample=pcmSamples(active.frames.slice(Math.max(0,first-3)),Math.min(12,Math.max(1,0.08/active.peak)))
+          void call<Transcript>('voicePreview',sample,prefs.input,Math.min(prefs.threads,4)).then(result=>{
+            if(capture.current===active&&result.text&&!/^\s*[[(].*[)\]]\s*$/.test(result.text))setTranscript(result.text)
+          }).catch(()=>{}).finally(()=>{decoding=false})
+        }
       }
       stream.getAudioTracks().forEach(track=>track.addEventListener('ended',()=>{
         if(capture.current===active){release();fail(Error('The microphone disconnected.'))}
@@ -216,7 +235,7 @@ export function VoiceAssistant({call,apply,disabled,invoiceId,onCancel}:Props){
     return ()=>{active=false;window.clearInterval(poll)}
   },[phase,call])
   function update<K extends keyof Prefs>(key:K,value:Prefs[K]){
-    const next={...prefs,[key]:value}
+    const next={...prefs,[key]:value,...(key==='assistant'&&value===true?{spoken:true,model:'base' as const}:{})}
     setPrefs(next);localStorage.setItem(storageKey,JSON.stringify(next))
     if(key==='spoken'&&!value||key==='volume'&&value===0){generation.current++;stopSpeech()}
   }
@@ -235,6 +254,8 @@ export function VoiceAssistant({call,apply,disabled,invoiceId,onCancel}:Props){
         <div className="voice-meter" aria-hidden="true">{meter.map((level,i)=><i key={i} style={{height:4+Math.round(level*24)}}/>)}</div>
         <strong role="status">{state}</strong>
       </div>
+      <label className="voice-mode"><input type="checkbox" role="switch" checked={prefs.assistant} disabled={controlsBusy} onChange={e=>update('assistant',e.target.checked)}/>Assistant mode</label>
+      {prefs.assistant&&<p className="voice-subtitle">Live text appears as audio is decoded. Commands run after you pause. Financial actions open a confirmation.</p>}
       {inputName&&phase==='Listening'&&<p className="voice-subtitle">{inputName}</p>}
       <form onSubmit={event=>{event.preventDefault();void submit()}}>
         <label>Command<textarea ref={command} value={transcript} onChange={e=>setTranscript(e.target.value)} placeholder="Create an invoice for…" rows={3} maxLength={1500} disabled={controlsBusy}/></label>

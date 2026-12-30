@@ -127,12 +127,15 @@ async function documentOutput(key:unknown,mode:'pdf'|'print'|'preview') {
 }
 let voice:VoiceSession
 let speech:SpeechRuntime
+let speechPreview:SpeechRuntime
 const handlers:Record<string,(...args:unknown[])=>unknown>={
   voiceTranscribe:(samples,model,lang,threads)=>speech.transcribe(samples,model,lang,threads),
+  voicePreview:(samples,lang,threads)=>speechPreview.transcribe(samples,'base',lang,threads,true),
+  voiceStopPreview:()=>speechPreview.cancel(),
   voiceProgress:()=>speech.partial.trim(),
   voiceSubmit:(input,lang,invoice)=>voice.submit(text(input,1500,true),language(lang),invoice),
   voiceApprove:token=>voice.approve(token),
-  voiceCancel:()=>{speech.cancel();voice.cancel()},
+  voiceCancel:()=>{speech.cancel();speechPreview.cancel();voice.cancel()},
   voiceSpeak:(message,lang,speed)=>speech.speak(message,lang,speed),
   load:()=>({autoBackupError,settings:store.settings(),customers:store.master('customers'),products:store.master('products'),invoices:store.list()}),
   customer:v=>store.master('customers',v),
@@ -172,7 +175,7 @@ const handlers:Record<string,(...args:unknown[])=>unknown>={
     const confirm=await dialog.showMessageBox(window,{type:'warning',buttons:['Cancel','Restore backup'],defaultId:0,cancelId:0,title:'Replace current data?',message:'Restore the selected backup?',detail:'Invoices, products, customers and settings will be replaced. A copy of the current database will be kept locally.'})
     if(confirm.response!==1) return false
     restore(r.filePaths[0])
-    speech.cancel();voice.cancel()
+    speech.cancel();speechPreview.cancel();voice.cancel()
     databaseChanged=true
     return true
   }
@@ -197,7 +200,9 @@ else {
     mkdirSync(folder,{recursive:true})
     dbPath=join(folder,'invoice-studio.sqlite')
     store=new Store(dbPath)
-    speech=new SpeechRuntime(app.isPackaged?join(process.resourcesPath,'voice'):join(__dirname,'..','voice-runtime'))
+    const voiceRoot=app.isPackaged?join(process.resourcesPath,'voice'):join(__dirname,'..','voice-runtime')
+    speech=new SpeechRuntime(voiceRoot)
+    speechPreview=new SpeechRuntime(voiceRoot)
     voice=new VoiceSession(store,(mode,key)=>documentOutput(key,mode),
       async (title,details)=>(await dialog.showMessageBox(window,{type:'warning',title:'Voice assistant',message:title,detail:details.join('\n'),buttons:['Cancel','Confirm'],defaultId:0,cancelId:0})).response===1,
       ()=>{databaseChanged=true})
@@ -210,7 +215,7 @@ else {
       } catch(error) {return {ok:false,error:error instanceof Error?error.message:'Operation failed.'}}
     })
     window=makeWindow(true)
-    window.once('closed',()=>{speech.cancel();voice.cancel();app.quit()})
+    window.once('closed',()=>{speech.cancel();speechPreview.cancel();voice.cancel();app.quit()})
     await window.loadFile(join(__dirname,'index.html'))
     const runBackup=()=>void autoBackup().catch(e=>{autoBackupError=e instanceof Error?e.message:String(e)})
     runBackup()

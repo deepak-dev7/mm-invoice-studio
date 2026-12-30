@@ -40,6 +40,14 @@ function processAudio(exe:string,args:string[],input:Buffer,signal:AbortSignal,l
     child.stdin.end(input)
   })
 }
+function provisional(text:string){
+  const words=text.split(/\s+/)
+  const key=words.map(word=>word.toLowerCase().replace(/[.,!?]+$/,''))
+  for(let length=1;length<=Math.min(32,Math.floor(words.length/2));length++){
+    if(key.slice(0,length).every((word,i)=>word===key[i+length]))return words.slice(0,length).join(' ')
+  }
+  return text.slice(0,250)
+}
 
 export class SpeechRuntime {
   private task?:AbortController
@@ -59,7 +67,7 @@ export class SpeechRuntime {
     }
     return path
   }
-  async transcribe(samples:unknown,mode:unknown,rawLanguage:unknown,threads:unknown){
+  async transcribe(samples:unknown,mode:unknown,rawLanguage:unknown,threads:unknown,preview=false){
     if(Object.prototype.toString.call(samples)!=='[object Int16Array]'||!ArrayBuffer.isView(samples)||samples.byteLength<3200||samples.byteLength>maxSamples*2)throw Error('Invalid microphone recording.')
     if(mode!=='small'&&mode!=='base')throw Error('Invalid recognition model.')
     if(typeof threads!=='number'||!Number.isInteger(threads)||threads<1||threads>8)throw Error('Invalid recognition thread count.')
@@ -75,15 +83,16 @@ export class SpeechRuntime {
       dir=await mkdtemp(join(tmpdir(),'invoice-studio-voice-'))
       const target=join(dir,'result')
       const decoder=new StringDecoder('utf8')
+      const faster=preview?['-ac',String(Math.min(1500,Math.max(224,Math.ceil(samples.byteLength/640)+80))),'-mc','0','-bs','1','-bo','1']:[]
       await processAudio(join(this.root,'whisper-cli.exe'),['-ng','-nt','-nf','-sns','-t',String(Math.min(threads,availableParallelism())),
-        '-m',model,'-l',lang,'-f','-','-ojf','-of',target],wav(samples as Int16Array),signal,1024*1024,
+        ...faster,'-m',model,'-l',lang,'-f','-','-ojf','-of',target],wav(samples as Int16Array),signal,1024*1024,
         chunk=>{if(!signal.aborted)this.partial=(this.partial+decoder.write(chunk)).slice(0,1500)})
       const json=JSON.parse(await readFile(target+'.json','utf8')) as {result?:{language?:string};transcription?:{text:string;tokens?:{text:string;p:number}[]}[]}
       const segments=json.transcription??[]
       const text=segments.map(x=>x.text).join(' ').trim()
       const tokens=segments.flatMap(x=>x.tokens??[]).filter(t=>Number.isFinite(t.p)&&t.text.trim()&&!t.text.startsWith('[_'))
       const confidence=tokens.length?tokens.reduce((sum,t)=>sum+t.p,0)/tokens.length:0
-      return {text:text.slice(0,1500),language:json.result?.language??lang,confidence}
+      return {text:preview?provisional(text):text.slice(0,1500),language:json.result?.language??lang,confidence}
     }finally{
       try{if(dir)await rm(dir,{recursive:true,force:true})}finally{this.task=undefined;this.partial=''}
     }

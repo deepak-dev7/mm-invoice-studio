@@ -1,6 +1,6 @@
 # Offline voice on the v1.0.3-paise.4 release line
 
-Version 1.0.4 adds voice commands to commit `18feb29790d5f0aebd2c07c4bb7dbf8c1ecf2228`. It keeps the installer identity, billing database schema, data path, invoice deletion, and number reuse behavior of that release.
+Version 1.0.5 adds voice commands to commit `18feb29790d5f0aebd2c07c4bb7dbf8c1ecf2228`. It keeps the installer identity, billing database schema, data path, invoice deletion, and number reuse behavior of that release.
 
 ## Speak a command
 
@@ -8,6 +8,8 @@ Version 1.0.4 adds voice commands to commit `18feb29790d5f0aebd2c07c4bb7dbf8c1ec
 2. Speak while **Listening** is visible. The meter shows the input level. Press **F8** again to finish early. The application also stops after a pause or at 20 seconds.
 3. Wait for **Processing** to finish. Check the editable transcript, particularly customer and product names, prices, quantities, and GST. Select **Run command**.
 4. For an issue, deletion, correction, payment, new customer or product, or print, use **Review and confirm** and check the Windows confirmation. A spoken “yes” cannot approve a transaction.
+
+Turn on **Assistant mode** for live text and hands-free submission. Start the microphone for each turn. The assistant decodes provisional text while you speak, then runs the complete command after a pause if recognition is clear. If it asks you to check the transcript, edit it and select **Run command**. Turning on this mode selects the faster Base model and enables local voice replies. You can change the model or mute replies under **Voice settings**.
 
 If the meter stays flat, check the microphone's mute switch and the input level under **Windows Settings → System → Sound → Input**. Check **Privacy & security → Microphone** and allow desktop apps to use it. Under **Voice settings**, choose your microphone or **Windows default**. Start listening once to populate the available devices. If the transcript is inaccurate, try selecting **English** or **தமிழ்** instead of Automatic. On a slower computer, select **Base multilingual (faster)**. Typed commands are available when the microphone is disabled.
 
@@ -33,7 +35,7 @@ Say a numbered choice or the exact stored name when the assistant asks you to di
 
 ## Local audio and storage
 
-Both speech models are multilingual and run on the CPU. The waveform is live while recording. The panel shows decoded text as the recognizer emits it after capture, and the final transcript becomes editable when processing finishes. Names with unfamiliar pronunciations and code-mixed speech may need correction. English and Tamil text responses are available for common steps. Some prompts and financial detail labels are in English.
+Both speech models are multilingual and run on the CPU. The waveform is live while recording. Assistant mode decodes partial phrases with the bundled Base model. The panel replaces this provisional text with the final transcript when capture ends. Names with unfamiliar pronunciations and code-mixed speech may need correction. English and Tamil text responses are available for common steps. Some prompts and financial detail labels are in English.
 
 **Read responses aloud** enables speech. Windows local voices are preferred when available, with bundled eSpeak NG as the fallback. Tamil fallback speech is synthetic. Activating the microphone stops speech playback. Raw audio is streamed to the recognizer without a recording file. Its transient transcript result file is removed when the recognition job ends. Closing the assistant clears its session history and unsaved voice draft.
 

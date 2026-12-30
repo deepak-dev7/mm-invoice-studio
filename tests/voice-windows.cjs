@@ -26,6 +26,20 @@ async function run(){
       await page.getByRole('textbox',{name:'Command',exact:true}).fill(text)
       await page.getByRole('button',{name:'Run command',exact:true}).click()
     }
+    const audioStream=async (samples,level)=>page.evaluate(({pcm,level})=>{
+      Object.defineProperty(navigator.mediaDevices,'getUserMedia',{configurable:true,value:async()=>{
+        const context=new AudioContext()
+        await context.resume()
+        const buffer=context.createBuffer(1,pcm.length,16000)
+        buffer.copyToChannel(Float32Array.from(pcm,value=>value/32768*level),0)
+        const source=context.createBufferSource(),destination=context.createMediaStreamDestination()
+        source.buffer=buffer
+        source.connect(destination)
+        source.start(context.currentTime+0.65)
+        source.onended=()=>setTimeout(()=>void context.close(),2500)
+        return destination.stream
+      }})
+    },{pcm:Array.from(samples),level})
     await page.getByRole('heading',{name:'Dashboard',exact:true}).waitFor()
     await page.getByRole('button',{name:'Voice assistant',exact:true}).click()
     await type('Open settings')
@@ -34,26 +48,14 @@ async function run(){
     await page.getByLabel('Recognition language',{exact:true}).selectOption('en')
     await page.getByLabel('Model',{exact:true}).selectOption('base')
     await page.getByText('Voice settings',{exact:true}).click()
-    await page.evaluate(async pcm=>{
+    await page.evaluate(async ()=>{
       // Assert that the app's permission handler permits an audio-only microphone stream.
       const device=await navigator.mediaDevices.getUserMedia({audio:true,video:false})
       if(device.getAudioTracks()[0]?.readyState!=='live')throw Error('No active microphone track.')
       device.getTracks().forEach(track=>track.stop())
-      // The audio-service sandbox can substitute silence for a file outside the app.
-      // Supply a deterministic, low-level MediaStream for the worklet-to-Whisper test.
-      Object.defineProperty(navigator.mediaDevices,'getUserMedia',{configurable:true,value:async()=>{
-        const context=new AudioContext()
-        await context.resume()
-        const buffer=context.createBuffer(1,pcm.length,16000)
-        buffer.copyToChannel(Float32Array.from(pcm,value=>value/32768*0.025),0)
-        const source=context.createBufferSource(),destination=context.createMediaStreamDestination()
-        source.buffer=buffer
-        source.connect(destination)
-        source.start(context.currentTime+0.65)
-        source.onended=()=>setTimeout(()=>void context.close(),2500)
-        return destination.stream
-      }})
-    },Array.from(samples))
+    })
+    // The audio-service sandbox can substitute silence for a file outside the app.
+    await audioStream(samples,0.025)
     await page.getByRole('button',{name:'Start microphone',exact:true}).click()
     await page.getByRole('status').getByText('Listening',{exact:true}).waitFor({timeout:10000})
     await page.waitForFunction(()=>document.querySelector('#voice-panel [role=alert]')||
@@ -67,6 +69,26 @@ async function run(){
     const microphoneError=page.locator('#voice-panel [role=alert]')
     await microphoneError.waitFor({timeout:10000})
     assert.match(await microphoneError.textContent(),/Microphone unavailable/)
+
+    await type('Open settings')
+    await page.getByRole('heading',{name:'Settings',exact:true}).waitFor()
+    const assistantMode=page.getByRole('switch',{name:'Assistant mode',exact:true})
+    await assistantMode.check()
+    await page.getByText('Voice settings',{exact:true}).click()
+    await page.getByRole('checkbox',{name:'Read responses aloud',exact:true}).uncheck()
+    await page.getByText('Voice settings',{exact:true}).click()
+    const phrase=samples.subarray(3200,3200+length)
+    const extended=new Int16Array(5*(length+3200))
+    for(let i=0;i<5;i++)extended.set(phrase,i*(length+3200))
+    await audioStream(extended,0.35)
+    await page.getByRole('button',{name:'Start microphone',exact:true}).click()
+    await page.waitForFunction(()=>document.querySelector('#voice-panel [role=status]')?.textContent==='Listening'&&
+      document.querySelector('#voice-panel textarea')?.value,{},{timeout:25000})
+    await page.getByRole('button',{name:'Cancel',exact:true}).click()
+    await audioStream(samples,0.35)
+    await page.getByRole('button',{name:'Start microphone',exact:true}).click()
+    await page.getByRole('heading',{name:'Dashboard',exact:true}).waitFor({timeout:90000})
+    await assistantMode.uncheck()
 
     assert.ok((await call('customer',{name:'ABC Industries',address:'Chennai',gstin:''})).ok)
     assert.ok((await call('product',{name:'Steel rods',description:'',part:'',hsn:'',rate:'250',gst:'18'})).ok)
@@ -90,7 +112,7 @@ async function run(){
     assert.equal(invoices[0].total,1475000)
     await page.getByRole('button',{name:'Close voice assistant',exact:true}).click()
     assert.equal(await page.getByRole('complementary',{name:'Voice assistant'}).count(),0)
-    console.log('Windows voice workflow passed: local audio capture and recognition, editable command, microphone failure, and confirmation.')
+    console.log('Windows voice workflow passed: quiet input, live text during capture, automatic submission after a pause, device errors, and confirmation.')
   }finally{
     if(app)await app.close()
     await rm(profile,{recursive:true,force:true,maxRetries:5,retryDelay:300})
