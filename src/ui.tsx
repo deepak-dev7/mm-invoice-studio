@@ -1,3 +1,5 @@
+import {VoiceAssistant} from './voice-ui'
+import type {VoiceReply} from './voice-session'
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import {amount,blankCustomer,blankItem,defaults,invoiceHtml,numberLabel,parseInvoiceNumber,today,totals} from './core'
@@ -84,6 +86,7 @@ function App(){
   const [collapsed,setCollapsed]=useState(false)
   const [invoice,setInvoice]=useState<Invoice>(()=>fresh(defaults))
   const [dirty,setDirty]=useState(false)
+  const [voicePreview,setVoicePreview]=useState(false)
   const [revising,setRevising]=useState(false)
   const [historyStatus,setHistoryStatus]=useState('all')
   const [reason,setReason]=useState('')
@@ -114,19 +117,23 @@ function App(){
   }
   function leave(){return !dirty||window.confirm('Discard unsaved invoice changes?')}
   function nav(next:Route){
-    if(!leave())return
-    setDirty(false);setRevising(false);setReason('');setSnapshot(undefined);setRoute(next);setNotice(undefined);setMaster(undefined)
+    if(!leave())return false
+    setVoicePreview(false);setDirty(false);setRevising(false);setReason('');setSnapshot(undefined);setRoute(next);setNotice(undefined);setMaster(undefined)
     if(next==='New invoice'){setInvoice(fresh(data.settings));setDetails({payments:[],revisions:[]})}
     if(next==='Invoice history'||next==='Customers'||next==='Products'){setHistoryStatus('all');setQuery('');filterCustomer(undefined);setRange({from:'',to:''})}
     if(next==='Settings'){setSettings(data.settings);void call<typeof printers>('printers').then(setPrinters).catch(e=>message(e.message,true))}
+    return true
   }
   function view(i:Stored,force=false){
     if(!force&&!leave())return
-    setInvoice(i);setRoute('New invoice');setDirty(false);setRevising(false);setReason('');setSnapshot(undefined)
+    setVoicePreview(false);setInvoice(i);setRoute('New invoice');setDirty(false);setRevising(false);setReason('');setSnapshot(undefined)
     setDetails({payments:[],revisions:[]});setPayment({date:today(),amount:'',note:''})
     if(i.number)void call<Detail>('details',i.id).then(setDetails).catch(e=>message(e.message,true))
   }
-  function edit(patch:Partial<Invoice>){setInvoice(i=>({...i,...patch}));setDirty(true)}
+  function edit(patch:Partial<Invoice>){
+    if(voicePreview){setVoicePreview(false);void call('voiceCancel').catch(e=>message(e.message,true))}
+    setInvoice(i=>({...i,...patch}));setDirty(true)
+  }
   function editItem(n:number,patch:Partial<Item>){edit({items:invoice.items.map((x,k)=>n===k?{...x,...patch}:x)})}
   const stored=data.invoices.find(x=>x.id===invoice.id)
   const readonly=Boolean(invoice.number&&!revising)
@@ -137,6 +144,7 @@ function App(){
     if(entered&&!selected){message('Enter a number from 1 to 999999999, with an optional INV- prefix.',true);return}
     if(mode==='issue'&&!window.confirm('Issue '+numberLabel(selected??data.settings.next)+'? This assigns its final invoice number.'))return
     await run(async()=>{
+      if(voicePreview){await call('voiceCancel');setVoicePreview(false)}
       const saved=await call<Stored>('save',invoice,mode,reason)
       setDirty(false);view(saved,true);await refresh()
       message(mode==='draft'?'Draft saved.':numberLabel(saved.number)+' saved.')
@@ -205,11 +213,38 @@ function App(){
     const label=report==='Daily sales'?'Date':report==='Monthly sales'?'Month':'Customer'
     return {head:[label,'Invoices','Billed (INR)','Received (INR)','Outstanding (INR)'],rows:groupBy(i=>label==='Date'?i.date:label==='Month'?i.date.slice(0,7):i.customer.name+(i.customer.gstin?' · '+i.customer.gstin:'')).map(([key,group])=>[key,group.length,units(sum(group,i=>i.total)),units(sum(group,i=>i.received)),units(sum(group,i=>i.total-i.received))])}
   }
+  async function applyVoice(effect:NonNullable<VoiceReply['effect']>){
+    if(effect.refresh)await refresh()
+    if(effect.invoice){
+      view(effect.invoice)
+      await refresh()
+    }else if(effect.draft||effect.preview){
+      if(effect.preview&&dirty)return
+      if(!nav('New invoice'))throw Error('The voice draft is still available in the assistant.')
+      const draft=(effect.draft??effect.preview)!
+      setInvoice({...draft,items:draft.items.length?draft.items:[blankItem(data.settings.gst)]})
+      setVoicePreview(Boolean(effect.preview))
+      setDirty(Boolean(effect.draft))
+      if(effect.draft)await call('voiceCancel')
+    }else if(effect.route&&routes.includes(effect.route as Route)){
+      if(!nav(effect.route as Route))return
+      if(effect.route==='Reports'&&effect.report){
+        setReport(effect.report);setRange({from:effect.from??'',to:effect.to??''})
+      }
+      if(effect.query)setQuery(effect.query)
+    }
+  }
+  function clearVoicePreview(){
+    if(voicePreview){
+      setVoicePreview(false)
+      setInvoice(fresh(data.settings))
+    }
+  }
   const exportCsv=(filename:string,table:(string|number)[][])=>void run(async()=>{if(await call('csv',filename,csv(table)))message('CSV exported.')})
   return <div className={'app '+(collapsed?'collapsed':'')}>
     <aside className="sidebar"><div className="brand"><img src={defaults.logo} alt=""/><div><strong>M.M</strong><span>INVOICE STUDIO</span></div><button className="collapse" aria-label={collapsed?'Expand sidebar':'Collapse sidebar'} onClick={()=>setCollapsed(!collapsed)}>{collapsed?'›':'‹'}</button></div>
     <nav>{routes.map(r=><button key={r} title={r} className={route===r?'active':''} onClick={()=>nav(r)}><Icon path={icons[r]}/><span>{r}</span></button>)}</nav><div className="sidebar-footer"><i/> <span>Offline workspace</span></div></aside>
-    <main><header className="topbar"><span>M.M INDUSTRIES</span><span className="today">{new Intl.DateTimeFormat('en-IN',{dateStyle:'long'}).format(new Date())}</span></header>
+    <main><header className="topbar"><span>M.M INDUSTRIES</span><VoiceAssistant call={call} apply={applyVoice} onCancel={clearVoicePreview} invoiceId={route==='New invoice'&&invoice.number?invoice.id:undefined} disabled={busy}/><span className="today">{new Intl.DateTimeFormat('en-IN',{dateStyle:'long'}).format(new Date())}</span></header>
     <div className={'workspace '+(route==='New invoice'?'editor-space':'')}>
     <div className="page-head"><div><h1>{title}</h1>{route==='Dashboard'&&<p>Billing and payment overview</p>}{route==='New invoice'&&!invoice.number&&<p>Next invoice number <strong>{numberLabel(data.settings.next)}</strong></p>}</div>
     {route==='Dashboard'&&<button className="primary" onClick={()=>nav('New invoice')}><Icon path={icons['New invoice']}/>Create invoice</button>}

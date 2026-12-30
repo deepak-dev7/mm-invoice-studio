@@ -1,3 +1,5 @@
+import {VoiceSession} from './voice-session'
+import {SpeechRuntime,language} from './voice-runtime'
 import {app,BrowserWindow,dialog,ipcMain,protocol,session} from 'electron'
 import {randomUUID} from 'node:crypto'
 import {copyFileSync,existsSync,mkdirSync,renameSync,rmSync,writeFileSync} from 'node:fs'
@@ -123,7 +125,26 @@ async function documentOutput(key:unknown,mode:'pdf'|'print'|'preview') {
     return true
   } finally {document.clear();if(!win.isDestroyed()) win.destroy()}
 }
+let voice:VoiceSession
+let speech:SpeechRuntime
+let speechPreview:SpeechRuntime
+function billingVocabulary(lang:ReturnType<typeof language>){
+  const recent=(table:'customers'|'products')=>(store.master(table) as {name:string}[]).slice(0,8)
+    .map(row=>String(row.name??'').replace(/[^\p{L}\p{M}\p{N} .&-]/gu,' ').slice(0,40))
+  const english='Invoice, GST, rupees, dashboard, payment'
+  const tamil='இன்வாய்ஸ், ரூபாய், ஜிஎஸ்டி, நிலுவை'
+  const terms=lang==='en'?english:lang==='ta'?tamil:english+', '+tamil
+  return [terms,...recent('customers'),...recent('products')].join(', ').slice(0,450)
+}
 const handlers:Record<string,(...args:unknown[])=>unknown>={
+  voiceTranscribe:(samples,model,lang,threads)=>speech.transcribe(samples,model,lang,threads,false,billingVocabulary(language(lang))),
+  voicePreview:(samples,lang,threads)=>speechPreview.transcribe(samples,'base',lang,threads,true),
+  voiceStopPreview:()=>speechPreview.cancel(),
+  voiceProgress:()=>speech.partial.trim(),
+  voiceSubmit:(input,lang,invoice,acoustic)=>voice.submit(text(input,1500,true),language(lang),invoice,acoustic),
+  voiceApprove:token=>voice.approve(token),
+  voiceCancel:()=>{speech.cancel();speechPreview.cancel();voice.cancel()},
+  voiceSpeak:(message,lang,speed)=>speech.speak(message,lang,speed),
   load:()=>({autoBackupError,settings:store.settings(),customers:store.master('customers'),products:store.master('products'),invoices:store.list()}),
   customer:v=>store.master('customers',v),
   product:v=>store.master('products',v),
@@ -162,6 +183,7 @@ const handlers:Record<string,(...args:unknown[])=>unknown>={
     const confirm=await dialog.showMessageBox(window,{type:'warning',buttons:['Cancel','Restore backup'],defaultId:0,cancelId:0,title:'Replace current data?',message:'Restore the selected backup?',detail:'Invoices, products, customers and settings will be replaced. A copy of the current database will be kept locally.'})
     if(confirm.response!==1) return false
     restore(r.filePaths[0])
+    speech.cancel();speechPreview.cancel();voice.cancel()
     databaseChanged=true
     return true
   }
@@ -176,12 +198,22 @@ else {
       const entry=localDocuments.get(url.pathname)
       return url.hostname==='document'&&entry?new Response(entry.bytes as Uint8Array<ArrayBuffer>,{headers:{'Content-Type':entry.type,'Cache-Control':'no-store'}}):new Response(null,{status:404})
     })
-    session.defaultSession.setPermissionRequestHandler((_wc,_permission,cb)=>cb(false))
+    const isAssistant=(wc:Electron.WebContents|null,url:string)=>Boolean(window&&!window.isDestroyed()&&wc===window.webContents&&url.startsWith('file:')&&url===window.webContents.getURL())
+    session.defaultSession.setPermissionCheckHandler((wc,permission,_origin,details)=>
+      permission==='media'&&details.mediaType==='audio'&&isAssistant(wc,details.requestingUrl??''))
+    session.defaultSession.setPermissionRequestHandler((wc,permission,cb,details)=>
+      cb(permission==='media'&&'mediaTypes' in details&&details.mediaTypes?.length===1&&details.mediaTypes[0]==='audio'&&isAssistant(wc,details.requestingUrl)))
     session.defaultSession.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*','ws://*/*','wss://*/*']},(_details,cb)=>cb({cancel:true}))
     const folder=app.getPath('userData')
     mkdirSync(folder,{recursive:true})
     dbPath=join(folder,'invoice-studio.sqlite')
     store=new Store(dbPath)
+    const voiceRoot=app.isPackaged?join(process.resourcesPath,'voice'):join(__dirname,'..','voice-runtime')
+    speech=new SpeechRuntime(voiceRoot)
+    speechPreview=new SpeechRuntime(voiceRoot)
+    voice=new VoiceSession(store,(mode,key)=>documentOutput(key,mode),
+      async (title,details)=>(await dialog.showMessageBox(window,{type:'warning',title:'Voice assistant',message:title,detail:details.join('\n'),buttons:['Cancel','Confirm'],defaultId:0,cancelId:0})).response===1,
+      ()=>{databaseChanged=true})
     ipcMain.handle('studio',async(event,action,args)=>{
       try {
         if(event.sender!==window.webContents||event.senderFrame!==window.webContents.mainFrame||typeof action!=='string'||!Object.hasOwn(handlers,action)||!Array.isArray(args)||args.length>4) throw Error('Invalid application request.')
@@ -191,7 +223,7 @@ else {
       } catch(error) {return {ok:false,error:error instanceof Error?error.message:'Operation failed.'}}
     })
     window=makeWindow(true)
-    window.once('closed',()=>app.quit())
+    window.once('closed',()=>{speech.cancel();speechPreview.cancel();voice.cancel();app.quit()})
     await window.loadFile(join(__dirname,'index.html'))
     const runBackup=()=>void autoBackup().catch(e=>{autoBackupError=e instanceof Error?e.message:String(e)})
     runBackup()
