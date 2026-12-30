@@ -182,10 +182,12 @@ export function VoiceAssistant({call,apply,disabled,invoiceId,onCancel}:Props){
     }catch(cause){
       if(generation.current===version){
         release()
-        const setup=cause instanceof DOMException&&cause.name==='OverconstrainedError'?'The selected microphone is unavailable. Choose Windows default in Voice settings.':
-          cause instanceof DOMException&&cause.name==='NotAllowedError'?'Microphone permission denied. Enable Windows microphone access for desktop apps.':
-          cause instanceof DOMException?'Microphone unavailable. Check Windows microphone access or type a command.':cause
-        fail(setup)
+        const name=cause&&typeof cause==='object'&&'name' in cause?cause.name:''
+        const setup=name==='OverconstrainedError'?'The selected microphone is unavailable. Choose Windows default in Voice settings.':
+          name==='NotAllowedError'||name==='SecurityError'?'Microphone permission denied. Enable Windows microphone access for desktop apps.':
+          name==='NotFoundError'||name==='NotReadableError'||!context?'Microphone unavailable. Check Windows microphone access or type a command.':
+          'The microphone could not start recording. Try again or type a command.'
+        fail(Error(setup))
       }
       if(context&&context.state!=='closed')void context.close().catch(()=>{})
     }finally{busy.current=false}
