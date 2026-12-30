@@ -24,6 +24,8 @@ test('English, Tamil and Tanglish normalization, spoken quantities, Indian curre
   assert.deepEqual(quantities(normalize('இரண்டு லட்சம் ஐம்பது ஆயிரம் ரூபாய்')).map(n=>n.value),['250000'])
   assert.equal(quantities(normalize('₹1,23,45,678.50'))[0].value,'12345678.5')
   assert.equal(quantities(normalize('two crore three lakh five thousand'))[0].value,'20305000')
+  assert.equal(quantities(normalize('two hundred fifty point zero five rupees'))[0].value,'250.05')
+  assert.equal(quantities(normalize('ஒன்று புள்ளி ஐந்து லட்சம்'))[0].value,'150000')
   assert.deepEqual(itemParts(normalize('50 steel rods at 250 rupees and 18 percent GST')),
     {name:'steel rods',qty:'50',rate:'250',gst:'18'})
   assert.equal(normalize('ABC Industriesக்கு ஒரு புது இன்வாய்ஸ் உருவாக்கு.'),'abc industries one new invoice create')
@@ -41,6 +43,19 @@ test('ranked matching retains ambiguous customers, and fuzzy products need clari
 test('navigation accepts a natural spoken article',async t=>{
   const {send}=await fixture(t)
   assert.equal((await send('Open the dashboard.')).effect.route,'Dashboard')
+  assert.equal((await send('Could you take me to the dashboard, please?')).effect.route,'Dashboard')
+  assert.equal((await send('டாஷ்போர்டை திறக்கவும்.')).effect.route,'Dashboard')
+  assert.equal((await send('Open பண்ணு settings.')).effect.route,'Settings')
+  assert.equal((await send('Find product ST')).effect.query,'Steel rods')
+  assert.equal((await send('something entirely unrelated')).retry,true)
+})
+
+test('Tamil and Tanglish follow-up can name the customer or supply the full bill in one turn',async t=>{
+  const {send}=await fixture(t)
+  assert.equal((await send('தயவு செய்து புதிய பில் போடு')).state,'Clarification')
+  assert.equal((await send('ஏபிசி இண்டஸ்ட்ரீஸ்க்கு')).state,'Clarification')
+  const added=await send('ஐம்பது ஸ்டீல் ராட்ஸ் சேர் இருநூற்று ஐம்பது ரூபாய் பதினெட்டு சதவீதம்')
+  assert.match(added.message,/14,750\.00/)
 })
 
 test('one-shot invoice uses existing GST engine, confirmation is one-use, and duplicate save cannot issue twice',async t=>{

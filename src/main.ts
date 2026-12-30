@@ -128,12 +128,17 @@ async function documentOutput(key:unknown,mode:'pdf'|'print'|'preview') {
 let voice:VoiceSession
 let speech:SpeechRuntime
 let speechPreview:SpeechRuntime
+function billingVocabulary(){
+  const recent=(table:'customers'|'products')=>(store.master(table) as {name:string}[]).slice(0,8)
+    .map(row=>String(row.name??'').replace(/[^\p{L}\p{M}\p{N} .&-]/gu,' ').slice(0,40))
+  return ['Invoice, GST, rupees, dashboard, payment, இன்வாய்ஸ், ரூபாய், ஜிஎஸ்டி, நிலுவை',...recent('customers'),...recent('products')].join(', ').slice(0,450)
+}
 const handlers:Record<string,(...args:unknown[])=>unknown>={
-  voiceTranscribe:(samples,model,lang,threads)=>speech.transcribe(samples,model,lang,threads),
+  voiceTranscribe:(samples,model,lang,threads)=>speech.transcribe(samples,model,lang,threads,false,billingVocabulary()),
   voicePreview:(samples,lang,threads)=>speechPreview.transcribe(samples,'base',lang,threads,true),
   voiceStopPreview:()=>speechPreview.cancel(),
   voiceProgress:()=>speech.partial.trim(),
-  voiceSubmit:(input,lang,invoice)=>voice.submit(text(input,1500,true),language(lang),invoice),
+  voiceSubmit:(input,lang,invoice,acoustic)=>voice.submit(text(input,1500,true),language(lang),invoice,acoustic),
   voiceApprove:token=>voice.approve(token),
   voiceCancel:()=>{speech.cancel();speechPreview.cancel();voice.cancel()},
   voiceSpeak:(message,lang,speed)=>speech.speak(message,lang,speed),

@@ -3,11 +3,11 @@ import {amount,blankItem,decimal,minor,numberLabel,parseInvoiceNumber,today,tota
 import type {Customer,Invoice,Product} from './core'
 import {date} from './db'
 import type {Store,Stored} from './db'
-import {invoiceItems,itemParts,matches,normalize,quantities,requestedDate} from './voice-parser'
+import {invoiceItems,itemParts,matches,normalize,normalizeCommand,quantities,requestedDate} from './voice-parser'
 
 const money=(paise:number)=>'₹'+amount(paise)
 type Effect = {refresh?:boolean;route?:string;invoice?:Stored;draft?:Invoice;preview?:Invoice;query?:string;report?:string;from?:string;to?:string}
-export type VoiceReply = {state:'Clarification'|'Confirmation'|'Completed';message:string;details?:string[];token?:string;effect?:Effect}
+export type VoiceReply = {state:'Clarification'|'Confirmation'|'Completed';message:string;details?:string[];token?:string;effect?:Effect;retry?:boolean}
 type Output=(mode:'pdf'|'print'|'preview',id:number)=>Promise<unknown>
 const response=(message:string,details?:string[],effect?:Effect):VoiceReply=>({state:'Completed',message,details,effect})
 const clarify=(message:string,details?:string[]):VoiceReply=>({state:'Clarification',message,details})
@@ -50,17 +50,11 @@ export class VoiceSession {
     this.pending={token,title,details,execute}
     return {state:'Confirmation',message:title,details,token}
   }
-  async submit(raw:string,language:'auto'|'en'|'ta',selected?:unknown):Promise<VoiceReply>{
+  async submit(raw:string,language:'auto'|'en'|'ta',selected?:unknown,acoustic?:unknown):Promise<VoiceReply>{
     if(this.active)throw Error('Another operation is in progress.')
     this.active=true
     try{
-      const text=normalize(raw)
-      const input=text.replace(/^(invoice(?: number)? .+) open$/,'open $1')
-        .replace(/^(?:this )?invoice save$|^save (?:this )?invoice$/,'save draft')
-        .replace(/^print preview show$/,'print preview')
-        .replace(/^issue this invoice$|^invoice issue$/,'issue invoice')
-        .replace(/^gst remove$|^remove gst$/,'no gst')
-        .replace(/^(quantity|rate|gst) (.+)/,'change $1 $2')
+      const input=normalizeCommand(raw)
       this.selected=typeof selected==='number'&&Number.isSafeInteger(selected)&&selected>0?selected:undefined
       this.tamil=language==='ta'||language==='auto'&&/\p{Script=Tamil}/u.test(raw)
       if(/^(cancel|cancel this operation|stop)$/.test(input)){
@@ -68,6 +62,12 @@ export class VoiceSession {
       }
       if(/^repeat(?: the last response)?$/.test(input))return this.last?response(this.last.message,this.last.details):response('No previous response.')
       this.pending=undefined
+      if(/(?:^|\s)-\d|\b(?:minus|negative)\s+(?:\d|one|two|three|four|five|six|seven|eight|nine|ten)/.test(input)){
+        return {...clarify('Check the sign before entering this amount.'),retry:true}
+      }
+      if(typeof acoustic==='number'&&acoustic<0.65&&/^(save draft|draft save)$/.test(input)){
+        return {...clarify('Check the transcript, then select Run command to save the draft.'),retry:true}
+      }
       if(!input||/^\[?(?:music|silence|blank audio)\]?$/.test(input))return clarify('Please repeat the command.')
       const previous=this.awaiting
       this.awaiting=undefined
@@ -177,7 +177,12 @@ export class VoiceSession {
   private handle(input:string,raw:string):VoiceReply|Promise<VoiceReply>{
     const namedItems=raw.match(/^(.+?)\s+ku\s+(.+\badd\b.*)$/i)
     if(namedItems&&!this.draft)return this.handle('create invoice for '+normalize(namedItems[1])+' with '+normalize(namedItems[2]),'')
-    const create=input.match(/^(?:create (?:an? )?(?:new )?invoice (?:for )?|(?:new invoice) (?:for )?)(.+)$/)||
+    if(/^(?:create (?:an? )?)?(?:new )?(?:gst )?invoice(?: create)?$/.test(input)){
+      if(this.draft)return clarify('Save, open in editor, or cancel the current voice draft first.')
+      this.awaiting=customer=>this.handle('create invoice for '+customer,'')
+      return clarify(this.tamil?'எந்த வாடிக்கையாளருக்கு இன்வாய்ஸ் வேண்டும்?':'Which customer is this invoice for?')
+    }
+    const create=input.match(/^(?:create (?:an? )?(?:new )?(?:gst )?invoice (?:for )?|(?:new invoice) (?:for )?)(.+)$/)||
       input.match(/^(.+?)\s+(?:one )?(?:new )?invoice create(?: (.*))?$/)
     if(create){
       if(this.draft)return clarify('Save, open in editor, or cancel the current voice draft first.')
@@ -207,8 +212,15 @@ export class VoiceSession {
       })
     }
     const routes:Record<string,string>={dashboard:'Dashboard',settings:'Settings','customer management':'Customers',customers:'Customers','product management':'Products',products:'Products',reports:'Reports','invoice history':'Invoice history'}
-    const nav=input.match(/^(?:open|go to|show) (?:the )?(.+)$/)
-    if(nav&&Object.hasOwn(routes,nav[1]))return response('Opening '+routes[nav[1]]+'.',undefined,{route:routes[nav[1]]})
+    const nav=input.match(/^(?:open|go to|show|on) (?:the )?(.+)$/)?.[1]??input
+    if(Object.hasOwn(routes,nav))return response('Opening '+routes[nav]+'.',undefined,{route:routes[nav]})
+    const findMaster=input.match(/^(?:find|search(?: for)?|look up|show) (?:a |the )?(customer|product) (.+)$/)
+    if(findMaster){
+      const customer=findMaster[1]==='customer'
+      const route=customer?'Customers':'Products'
+      const records:(Customer|Product)[]=customer?this.companies():this.store.master('products') as Product[]
+      return this.choose(findMaster[2],records,record=>response(record.name,undefined,{route,query:record.name}))
+    }
     if(/^(?:void invoice|reverse payment|.*(?:company ledger|opening balance|advance))\b/.test(input)){
       return clarify('This release records payments against issued invoices and supports invoice deletion. Company ledgers, advances, payment reversals and voiding are unavailable.')
     }
@@ -292,7 +304,9 @@ export class VoiceSession {
       return mode==='print'?this.ask('Print this invoice?',[numberLabel(i.number),i.customer.name,money(i.total)],run):run()
     }
     const draft=this.draft
-    if(!draft)return clarify(this.tamil?'கட்டளை புரியவில்லை. மீண்டும் முயலவும்.':'Command not recognised. Try opening a screen or creating an invoice.')
+    if(!draft)return {...clarify(this.tamil?'இந்த வார்த்தைகளுக்கு பொருத்தமான கட்டளை கிடைக்கவில்லை. உரையைத் திருத்தவும்.':'I heard the words below. Which billing action did you want?',[
+      this.tamil?'உதாரணம்: “முகப்பு திற” அல்லது “புதிய பில் போடு”.':'Try “Open dashboard”, “Create an invoice”, or “Show pending invoices for ABC Industries”.'
+    ]),retry:true}
     if(/^(?:add another product|add another item)$/.test(input)){
       this.awaiting=answer=>this.add(answer)
       return clarify(this.tamil?'எந்தப் பொருளைச் சேர்க்க வேண்டும்?':'Which product would you like to add?')
@@ -357,6 +371,6 @@ export class VoiceSession {
       else draft.dc=value
       return this.summary()
     }
-    return clarify('Try adding an item, reviewing the total, saving the draft, or opening it in the editor.')
+    return {...clarify('I could not match this to a draft action. Try “Add 50 steel rods”, “Read the invoice total”, or “Save draft”.'),retry:true}
   }
 }

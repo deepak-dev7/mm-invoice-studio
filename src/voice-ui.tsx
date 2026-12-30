@@ -39,6 +39,7 @@ export function VoiceAssistant({call,apply,disabled,invoiceId,onCancel}:Props){
   const [transcript,setTranscript]=useState('')
   const [recognition,setRecognition]=useState<Transcript>()
   const [reply,setReply]=useState<VoiceReply>()
+  const [heard,setHeard]=useState('')
   const [error,setError]=useState('')
   const [history,setHistory]=useState<{user:string;assistant:string}[]>([])
   const [devices,setDevices]=useState<MediaDeviceInfo[]>([])
@@ -74,7 +75,7 @@ export function VoiceAssistant({call,apply,disabled,invoiceId,onCancel}:Props){
   async function cancel(close=false){
     generation.current++
     release();stopSpeech();onCancel()
-    setTranscript('');setRecognition(undefined);setReply(undefined);setHistory([]);setError('');setPhase('Ready')
+    setTranscript('');setRecognition(undefined);setReply(undefined);setHeard('');setHistory([]);setError('');setPhase('Ready')
     if(close){setOpen(false);launch.current?.focus()}
     try{await call('voiceCancel')}catch(cause){if(!close)fail(cause)}
   }
@@ -111,11 +112,12 @@ export function VoiceAssistant({call,apply,disabled,invoiceId,onCancel}:Props){
     stopSpeech();setError('');setPhase(token?'Executing':'Understanding')
     try{
       const lang=prefs.response==='auto'?(/\p{Script=Tamil}/u.test(input)||(dictated??recognition)?.language==='ta'?'ta':'en'):prefs.response
-      const next=token?await call<VoiceReply>('voiceApprove',token):await call<VoiceReply>('voiceSubmit',input,lang,invoiceId)
+      const next=token?await call<VoiceReply>('voiceApprove',token):await call<VoiceReply>('voiceSubmit',input,lang,invoiceId,dictated?.confidence)
       if(version!==generation.current)return
       if(next.effect)await apply(next.effect)
       if(version!==generation.current)return
-      setReply(next);setPhase(next.state);setTranscript('');setRecognition(undefined)
+      setReply(next);setPhase(next.state);setTranscript(next.retry?input:'');setRecognition(next.retry?dictated??recognition:undefined)
+      if(!token)setHeard(input)
       setHistory(previous=>[...previous,{user:token?'Confirmation':input,assistant:next.message}].slice(-16))
       void speak(next.message,lang,version)
     }catch(cause){if(generation.current===version){setReply(undefined);fail(cause)}}
@@ -142,7 +144,7 @@ export function VoiceAssistant({call,apply,disabled,invoiceId,onCancel}:Props){
       if(generation.current!==version)return
       if(!result.text||/^\s*[[(].*[)\]]\s*$/.test(result.text))throw Error('No clear transcription. Try a shorter command.')
       setTranscript(result.text);setRecognition(result);setPhase('Ready');requestAnimationFrame(()=>command.current?.focus())
-      if(prefs.assistant&&result.confidence>=0.65){
+      if(prefs.assistant){
         busy.current=false
         await submit(undefined,result)
       }
@@ -235,7 +237,7 @@ export function VoiceAssistant({call,apply,disabled,invoiceId,onCancel}:Props){
     return ()=>{active=false;window.clearInterval(poll)}
   },[phase,call])
   function update<K extends keyof Prefs>(key:K,value:Prefs[K]){
-    const next={...prefs,[key]:value,...(key==='assistant'&&value===true?{spoken:true,model:'base' as const}:{})}
+    const next={...prefs,[key]:value,...(key==='assistant'&&value===true?{spoken:true}:{})}
     setPrefs(next);localStorage.setItem(storageKey,JSON.stringify(next))
     if(key==='spoken'&&!value||key==='volume'&&value===0){generation.current++;stopSpeech()}
   }
@@ -265,6 +267,7 @@ export function VoiceAssistant({call,apply,disabled,invoiceId,onCancel}:Props){
       {error&&<p role="alert" className="voice-error">{error}</p>}
       {reply&&<section className="voice-reply" aria-label="Assistant response" aria-live="polite">
         <p>{reply.message}</p>{reply.details?.length?<ul>{reply.details.map((entry,i)=><li key={i}>{entry}</li>)}</ul>:null}
+        {reply.state==='Clarification'&&heard&&<p className="voice-subtitle">Heard “{heard}”</p>}
         {reply.token&&<button className="primary" disabled={disabled||controlsBusy} onClick={()=>void submit(reply.token)}>Review and confirm</button>}
       </section>}
       {history.length>0&&<details><summary>Conversation</summary><ol className="voice-history">{history.map((entry,i)=><li key={i}><strong>{entry.user}</strong><p>{entry.assistant}</p></li>)}</ol></details>}
