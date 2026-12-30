@@ -43,6 +43,7 @@ test('ranked matching retains ambiguous customers, and fuzzy products need clari
 test('navigation accepts a natural spoken article',async t=>{
   const {send}=await fixture(t)
   assert.equal((await send('Open the dashboard.')).effect.route,'Dashboard')
+  assert.equal((await send('Open a dashboard.')).effect.route,'Dashboard')
   assert.equal((await send('Could you take me to the dashboard, please?')).effect.route,'Dashboard')
   assert.equal((await send('டாஷ்போர்டை திறக்கவும்.')).effect.route,'Dashboard')
   assert.equal((await send('Open பண்ணு settings.')).effect.route,'Settings')

@@ -212,7 +212,7 @@ export class VoiceSession {
       })
     }
     const routes:Record<string,string>={dashboard:'Dashboard',settings:'Settings','customer management':'Customers',customers:'Customers','product management':'Products',products:'Products',reports:'Reports','invoice history':'Invoice history'}
-    const nav=input.match(/^(?:open|go to|show|on) (?:the )?(.+)$/)?.[1]??input
+    const nav=input.match(/^(?:open|go to|show|on) (?:(?:the|a|an|my|our) )?(.+)$/)?.[1]??input
     if(Object.hasOwn(routes,nav))return response('Opening '+routes[nav]+'.',undefined,{route:routes[nav]})
     const findMaster=input.match(/^(?:find|search(?: for)?|look up|show) (?:a |the )?(customer|product) (.+)$/)
     if(findMaster){

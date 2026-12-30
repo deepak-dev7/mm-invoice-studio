@@ -87,7 +87,11 @@ async function run(){
     await page.getByRole('button',{name:'Cancel',exact:true}).click()
     await audioStream(samples,0.35)
     await page.getByRole('button',{name:'Start microphone',exact:true}).click()
-    await page.waitForFunction(()=>['Completed','Clarification','Error'].includes(document.querySelector('#voice-panel [role=status]')?.textContent),{},{timeout:90000})
+    try{
+      await page.waitForFunction(()=>['Completed','Awaiting clarification','Error'].includes(document.querySelector('#voice-panel [role=status]')?.textContent),{},{timeout:60000})
+    }catch(error){
+      throw Error(await page.locator('#voice-panel').innerText(),{cause:error})
+    }
     assert.equal(await page.getByRole('heading',{name:'Dashboard',exact:true}).count(),1,await page.locator('#voice-panel').innerText())
     await assistantMode.uncheck()
 

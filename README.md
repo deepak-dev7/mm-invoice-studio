@@ -4,7 +4,7 @@ An offline Windows desktop application for M.M Industries. The x64 installer bun
 
 ## Install and open
 
-Version 1.0.5 adds a local voice assistant to the `v1.0.3-paise.4` release. Open **Voice assistant** in the top bar, then select **Start microphone** or press **F8**. Enable **Assistant mode** to see live text and run clear commands after a pause. See the [voice guide](VOICE-GUIDE.md) for command examples and microphone troubleshooting.
+Version 1.0.6 adds a local voice assistant to the `v1.0.3-paise.4` release. Open **Voice assistant** in the top bar, then select **Start microphone** or press **F8**. Enable **Assistant mode** to see live text and run clear commands after a pause. See the [voice guide](VOICE-GUIDE.md) for command examples and microphone troubleshooting.
 
 1. Run `release/M.M-Invoice-Studio-Setup.exe`. Choose the installation folder and finish the setup wizard.
 2. Open **M.M INVOICE STUDIO** from the Desktop or Start menu.

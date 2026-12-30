@@ -128,13 +128,16 @@ async function documentOutput(key:unknown,mode:'pdf'|'print'|'preview') {
 let voice:VoiceSession
 let speech:SpeechRuntime
 let speechPreview:SpeechRuntime
-function billingVocabulary(){
+function billingVocabulary(lang:ReturnType<typeof language>){
   const recent=(table:'customers'|'products')=>(store.master(table) as {name:string}[]).slice(0,8)
     .map(row=>String(row.name??'').replace(/[^\p{L}\p{M}\p{N} .&-]/gu,' ').slice(0,40))
-  return ['Invoice, GST, rupees, dashboard, payment, இன்வாய்ஸ், ரூபாய், ஜிஎஸ்டி, நிலுவை',...recent('customers'),...recent('products')].join(', ').slice(0,450)
+  const english='Invoice, GST, rupees, dashboard, payment'
+  const tamil='இன்வாய்ஸ், ரூபாய், ஜிஎஸ்டி, நிலுவை'
+  const terms=lang==='en'?english:lang==='ta'?tamil:english+', '+tamil
+  return [terms,...recent('customers'),...recent('products')].join(', ').slice(0,450)
 }
 const handlers:Record<string,(...args:unknown[])=>unknown>={
-  voiceTranscribe:(samples,model,lang,threads)=>speech.transcribe(samples,model,lang,threads,false,billingVocabulary()),
+  voiceTranscribe:(samples,model,lang,threads)=>speech.transcribe(samples,model,lang,threads,false,billingVocabulary(language(lang))),
   voicePreview:(samples,lang,threads)=>speechPreview.transcribe(samples,'base',lang,threads,true),
   voiceStopPreview:()=>speechPreview.cancel(),
   voiceProgress:()=>speech.partial.trim(),

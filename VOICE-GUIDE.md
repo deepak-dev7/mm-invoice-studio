@@ -1,6 +1,6 @@
 # Offline voice on the v1.0.3-paise.4 release line
 
-Version 1.0.5 adds voice commands to commit `18feb29790d5f0aebd2c07c4bb7dbf8c1ecf2228`. It keeps the installer identity, billing database schema, data path, invoice deletion, and number reuse behavior of that release.
+Version 1.0.6 adds voice commands to commit `18feb29790d5f0aebd2c07c4bb7dbf8c1ecf2228`. It keeps the installer identity, billing database schema, data path, invoice deletion, and number reuse behavior of that release.
 
 ## Speak a command
 
@@ -11,7 +11,7 @@ Version 1.0.5 adds voice commands to commit `18feb29790d5f0aebd2c07c4bb7dbf8c1ec
 
 Turn on **Assistant mode** for live text and hands-free submission. Start the microphone for each turn. The assistant decodes provisional text while you speak, then interprets the complete command after a pause. If it asks you to check the transcript, edit it and select **Run command**. Small is the default for the final transcript. Turn on Base in **Voice settings** to prioritize speed. Replies are spoken locally by default in Assistant mode and can be muted.
 
-If the meter stays flat, check the microphone's mute switch and the input level under **Windows Settings → System → Sound → Input**. Check **Privacy & security → Microphone** and allow desktop apps to use it. Under **Voice settings**, choose your microphone or **Windows default**. Start listening once to populate the available devices. If the transcript is inaccurate, try selecting **English** or **தமிழ்** instead of Automatic. On a slower computer, select **Base multilingual (faster)**. Typed commands are available when the microphone is disabled.
+If the meter stays flat, check the microphone's mute switch and the input level under **Windows Settings → System → Sound → Input**. Check **Privacy & security → Microphone** and allow desktop apps to use it. Under **Voice settings**, choose your microphone or **Windows default**. Start listening once to populate the available devices. Noise reduction is enabled by default. If the transcript is inaccurate, use **Small multilingual** and try selecting **English** or **தமிழ்** for a command in one language. Use **Automatic** for mixed speech. On a slower computer, select **Base multilingual (faster)**. Typed commands are available when the microphone is disabled.
 
 ## Examples
 
@@ -37,11 +37,11 @@ Say a numbered choice or the exact stored name when the assistant asks you to di
 
 Both speech models are multilingual and run on the CPU. The waveform is live while recording. Assistant mode decodes partial phrases with the bundled Base model. The panel replaces this provisional text with the final transcript when capture ends. Names with unfamiliar pronunciations and code-mixed speech may need correction. English and Tamil text responses are available for common steps. Some prompts and financial detail labels are in English.
 
-**Read responses aloud** enables speech. Windows local voices are preferred when available, with bundled eSpeak NG as the fallback. Tamil fallback speech is synthetic. Activating the microphone stops speech playback. Raw audio is streamed to the recognizer without a recording file. Its transient transcript result file is removed when the recognition job ends. Closing the assistant clears its session history and unsaved voice draft.
+**Read responses aloud** enables the bundled English and Tamil Piper voices. Speech synthesis runs on the CPU. eSpeak NG and available local Windows voices provide fallbacks. Activating the microphone stops speech playback. Raw audio is streamed to the recognizer without a recording file. Its transient transcript result file is removed when the recognition job ends. Closing the assistant clears its session history and unsaved voice draft.
 
 ## Build and validate
 
-On Windows x64, run `npm ci` followed by `npm run package`. The first build downloads pinned, redistributable voice resources. The installer includes whisper.cpp 1.8.3, the quantized Small and Base Whisper models, eSpeak NG 1.52.0 and its corresponding GPL source and license, and the Microsoft x64 Visual C++ runtime DLLs. If necessary, point `INVOICE_VC_RUNTIME_DIR` at the licensed x64 redistributable DLL directory on a build host. No downloads or development tools are required on the billing computer.
+On Windows x64, run `npm ci` followed by `npm run package`. The first build downloads pinned, redistributable voice resources. The installer includes whisper.cpp 1.8.3, quantized Small and Base Whisper models, Piper and its English and Tamil voice models, eSpeak NG 1.52.0, third-party notices and source archives, and the Microsoft x64 Visual C++ runtime DLLs. See the [Piper voice notice](build/piper-voices-NOTICE.txt) for attribution. If necessary, point `INVOICE_VC_RUNTIME_DIR` at the licensed x64 redistributable DLL directory on a build host. No downloads or development tools are required on the billing computer.
 
 The models occupy 249,793,112 bytes together. Small is 190,085,487 bytes and Base is 59,707,625 bytes.
 

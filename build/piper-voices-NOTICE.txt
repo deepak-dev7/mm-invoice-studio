@@ -1,0 +1,15 @@
+English voice: Bryce Beattie's LJSpeech medium Piper model, trained from scratch
+on the public-domain LJ Speech dataset and released into the public domain.
+https://brycebeattie.com/files/tts/
+https://keithito.com/LJ-Speech-Dataset/
+
+Tamil voice: Piper Tamil Rasa Female (medium), published by tinisoft.
+The unmodified model and its AI4Bharat Rasa training dataset are CC BY 4.0.
+The accompanying Tamil model card gives the dataset and paper attribution.
+https://huggingface.co/tinisoft/piper-ta_IN-rasa_female-medium
+https://huggingface.co/datasets/ai4bharat/Rasa
+https://creativecommons.org/licenses/by/4.0/
+
+Piper and Piper phonemize are distributed as a separate upstream process.
+Corresponding source for Piper, its phonemizer, and its eSpeak NG dependency
+is included in the adjacent archives. ONNX Runtime notices are also included.

@@ -2,8 +2,8 @@ import {useEffect,useRef,useState} from 'react'
 import type {VoiceReply} from './voice-session'
 import type {VoiceLanguage} from './voice-runtime'
 
-type Prefs={input:VoiceLanguage;response:VoiceLanguage;model:'small'|'base';threads:number;speed:number;volume:number;spoken:boolean;shortcut:string;device:string;microphone:boolean;assistant:boolean}
-const defaults:Prefs={input:'auto',response:'auto',model:'small',threads:4,speed:1,volume:0.75,spoken:false,shortcut:'F8',device:'',microphone:true,assistant:false}
+type Prefs={input:VoiceLanguage;response:VoiceLanguage;model:'small'|'base';threads:number;speed:number;volume:number;spoken:boolean;shortcut:string;device:string;microphone:boolean;assistant:boolean;noiseReduction:boolean}
+const defaults:Prefs={input:'auto',response:'auto',model:'small',threads:4,speed:1,volume:0.75,spoken:false,shortcut:'F8',device:'',microphone:true,assistant:false,noiseReduction:true}
 const storageKey='invoice-voice-settings'
 function settings():Prefs{
   try{
@@ -13,7 +13,7 @@ function settings():Prefs{
       threads:[1,2,4,8].includes(value.threads)?value.threads:4,speed:value.speed>=0.6&&value.speed<=1.5?value.speed:1,
       volume:value.volume>=0&&value.volume<=1?value.volume:0.75,spoken:value.spoken===true,
       shortcut:['F8','F9','F10','Off'].includes(value.shortcut)?value.shortcut:'F8',
-      device:typeof value.device==='string'?value.device:'',microphone:value.microphone!==false,assistant:value.assistant===true}
+      device:typeof value.device==='string'?value.device:'',microphone:value.microphone!==false,assistant:value.assistant===true,noiseReduction:value.noiseReduction!==false}
   }catch{return defaults}
 }
 type Capture={stream:MediaStream;context:AudioContext;frames:{pcm:Int16Array;energy:number}[];timer:number;node:AudioWorkletNode;heard:boolean;peak:number}
@@ -81,16 +81,11 @@ export function VoiceAssistant({call,apply,disabled,invoiceId,onCancel}:Props){
   }
   async function speak(message:string,lang:'ta'|'en',version:number){
     if(!prefs.spoken||!prefs.volume||version!==generation.current)return
+    const spoken=message.replace(/₹([0-9,.]+)/g,lang==='ta'?'$1 ரூபாய்':'$1 rupees')
     const voices=window.speechSynthesis?.getVoices()??[]
     const native=voices.find(v=>v.localService&&v.lang.toLowerCase().startsWith(lang))
-    if(native){
-      const utterance=new SpeechSynthesisUtterance(message)
-      utterance.voice=native;utterance.lang=native.lang;utterance.rate=prefs.speed;utterance.volume=prefs.volume
-      window.speechSynthesis.speak(utterance)
-      return
-    }
     try{
-      const data=await call<Uint8Array>('voiceSpeak',message.slice(0,600),lang,prefs.speed)
+      const data=await call<Uint8Array>('voiceSpeak',spoken.slice(0,600),lang,prefs.speed)
       if(version!==generation.current||capture.current)return
       const context=new AudioContext()
       playback.current=context
@@ -101,7 +96,13 @@ export function VoiceAssistant({call,apply,disabled,invoiceId,onCancel}:Props){
       source.connect(gain).connect(context.destination);source.start()
       source.onended=()=>{if(playback.current===context){playback.current=undefined;void context.close().catch(()=>{})}}
     }catch{
-      if(version===generation.current){stopSpeech();setError('Speech playback is unavailable. The response is shown below.')}
+      if(version!==generation.current)return
+      stopSpeech()
+      if(native){
+        const utterance=new SpeechSynthesisUtterance(spoken)
+        utterance.voice=native;utterance.lang=native.lang;utterance.rate=prefs.speed;utterance.volume=prefs.volume
+        window.speechSynthesis.speak(utterance)
+      }else setError('Speech playback is unavailable. The response is shown below.')
     }
   }
   async function submit(token?:string,dictated?:Transcript){
@@ -159,7 +160,7 @@ export function VoiceAssistant({call,apply,disabled,invoiceId,onCancel}:Props){
     stopSpeech();setOpen(true);setError('');setTranscript('');setRecognition(undefined)
     let context:AudioContext|undefined
     try{
-      const stream=await navigator.mediaDevices.getUserMedia({video:false,audio:{channelCount:1,echoCancellation:false,noiseSuppression:false,autoGainControl:false,
+      const stream=await navigator.mediaDevices.getUserMedia({video:false,audio:{channelCount:1,echoCancellation:true,noiseSuppression:prefs.noiseReduction,autoGainControl:true,
         ...(prefs.device?{deviceId:{exact:prefs.device}}:{})}})
       if(generation.current!==version){stream.getTracks().forEach(track=>track.stop());return}
       pendingStream.current=stream
@@ -170,18 +171,22 @@ export function VoiceAssistant({call,apply,disabled,invoiceId,onCancel}:Props){
       if(generation.current!==version){await context.close();return}
       const node=new AudioWorkletNode(context,'invoice-voice')
       const source=context.createMediaStreamSource(stream),silence=context.createGain()
+      const highpass=context.createBiquadFilter(),lowpass=context.createBiquadFilter()
+      highpass.type='highpass';highpass.frequency.value=80;highpass.Q.value=0.7
+      lowpass.type='lowpass';lowpass.frequency.value=7400;lowpass.Q.value=0.7
       silence.gain.value=0
-      source.connect(node).connect(silence).connect(context.destination)
+      source.connect(highpass).connect(lowpass).connect(node).connect(silence).connect(context.destination)
       const active:Capture={stream,context,frames:[],node,timer:window.setTimeout(()=>void finish(),20000),heard:false,peak:0}
       capture.current=active;pendingStream.current=undefined
-      let quiet=0,loud=0,lastPreview=0,decoding=false
+      let quiet=0,loud=0,lastPreview=0,decoding=false,noiseFloor=0.002
       node.port.onmessage=(event:MessageEvent<Float32Array>)=>{
         if(capture.current!==active)return
         const frame=event.data
         const energy=Math.sqrt(frame.reduce((sum,sample)=>sum+sample*sample,0)/frame.length)
         active.peak=Math.max(active.peak,energy)
         const pcm=Int16Array.from(frame,sample=>Math.round(Math.max(-1,Math.min(1,sample))*32767))
-        if(energy>=Math.max(0.00035,active.peak*0.11)){loud++;quiet=0;if(loud>=2)active.heard=true}else quiet++
+        if(energy<noiseFloor)noiseFloor=Math.max(0.00008,noiseFloor*0.8+energy*0.2)
+        if(energy>=Math.max(0.00035,active.peak*0.11,noiseFloor*2.1)){loud++;quiet=0;if(loud>=2)active.heard=true}else quiet++
         active.frames.push({pcm,energy})
         setMeter(values=>[...values.slice(1),Math.min(1,Math.sqrt(energy)*2)])
         if(active.frames.length>=312||active.heard&&quiet>=26){void finish();return}
@@ -278,6 +283,7 @@ export function VoiceAssistant({call,apply,disabled,invoiceId,onCancel}:Props){
         <label>Listen / stop shortcut<select value={prefs.shortcut} onChange={e=>update('shortcut',e.target.value)}>{['F8','F9','F10','Off'].map(key=><option key={key}>{key}</option>)}</select></label>
         <label>Microphone<select value={prefs.device} onChange={e=>update('device',e.target.value)}><option value="">Windows default</option>{prefs.device&&!devices.some(device=>device.deviceId===prefs.device)&&<option value={prefs.device}>Previously selected device</option>}{devices.map(device=><option key={device.deviceId} value={device.deviceId}>{device.label||'Audio input'}</option>)}</select></label>
         <label className="voice-check"><input type="checkbox" checked={prefs.microphone} onChange={e=>update('microphone',e.target.checked)}/>Enable microphone</label>
+        <label className="voice-check"><input type="checkbox" checked={prefs.noiseReduction} onChange={e=>update('noiseReduction',e.target.checked)}/>Noise reduction</label>
         <label className="voice-check"><input type="checkbox" checked={prefs.spoken} onChange={e=>update('spoken',e.target.checked)}/>Read responses aloud</label>
         <label>Speed<input type="range" min="0.6" max="1.5" step=".1" value={prefs.speed} onChange={e=>update('speed',Number(e.target.value))}/></label>
         <label>Volume<input type="range" min="0" max="1" step=".05" value={prefs.volume} onChange={e=>update('volume',Number(e.target.value))}/></label>

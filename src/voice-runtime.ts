@@ -14,13 +14,16 @@ export function language(value:unknown):VoiceLanguage{
 }
 export const maxSamples=16000*20
 export function wav(samples:Int16Array){
-  const buffer=Buffer.alloc(44+samples.byteLength)
+  return waveFile(Buffer.from(samples.buffer,samples.byteOffset,samples.byteLength),16000)
+}
+function waveFile(pcm:Buffer,sampleRate:number){
+  const buffer=Buffer.alloc(44+pcm.length)
   buffer.write('RIFF',0);buffer.writeUInt32LE(buffer.length-8,4);buffer.write('WAVEfmt ',8)
   buffer.writeUInt32LE(16,16);buffer.writeUInt16LE(1,20);buffer.writeUInt16LE(1,22)
-  buffer.writeUInt32LE(16000,24);buffer.writeUInt32LE(32000,28)
+  buffer.writeUInt32LE(sampleRate,24);buffer.writeUInt32LE(sampleRate*2,28)
   buffer.writeUInt16LE(2,32);buffer.writeUInt16LE(16,34);buffer.write('data',36)
-  buffer.writeUInt32LE(samples.byteLength,40)
-  Buffer.from(samples.buffer,samples.byteOffset,samples.byteLength).copy(buffer,44)
+  buffer.writeUInt32LE(pcm.length,40)
+  pcm.copy(buffer,44)
   return buffer
 }
 function processAudio(exe:string,args:string[],input:Buffer,signal:AbortSignal,limit:number,onChunk?:(chunk:Buffer)=>void){
@@ -83,9 +86,9 @@ export class SpeechRuntime {
       dir=await mkdtemp(join(tmpdir(),'invoice-studio-voice-'))
       const target=join(dir,'result')
       const decoder=new StringDecoder('utf8')
-      const faster=preview?['-ac',String(Math.min(1500,Math.max(224,Math.ceil(samples.byteLength/640)+80))),'-mc','0','-bs','1','-bo','1']:[]
+      const faster=preview?['-nf','-ac',String(Math.min(1500,Math.max(224,Math.ceil(samples.byteLength/640)+80))),'-mc','0','-bs','1','-bo','1']:[]
       const context=prompt?['--prompt',prompt]:[]
-      await processAudio(join(this.root,'whisper-cli.exe'),['-ng','-nt','-nf','-sns','-t',String(Math.min(threads,availableParallelism())),
+      await processAudio(join(this.root,'whisper-cli.exe'),['-ng','-nt','-sns','-t',String(Math.min(threads,availableParallelism())),
         ...faster,...context,'-m',model,'-l',lang,'-f','-','-ojf','-of',target],wav(samples as Int16Array),signal,1024*1024,
         chunk=>{if(!signal.aborted)this.partial=(this.partial+decoder.write(chunk)).slice(0,1500)})
       const json=JSON.parse(await readFile(target+'.json','utf8')) as {result?:{language?:string};transcription?:{text:string;tokens?:{text:string;p:number}[]}[]}
@@ -101,6 +104,13 @@ export class SpeechRuntime {
   async speak(message:unknown,rawLanguage:unknown,speed:unknown){
     const lang=language(rawLanguage)
     if(typeof message!=='string'||!message.trim()||message.length>600||lang==='auto'||typeof speed!=='number'||!(speed>=0.6&&speed<=1.5))throw Error('Invalid speech response.')
+    const piper=join(this.root,'piper')
+    const voice=lang==='ta'?'ta_IN-rasa_female-medium.onnx':'lj-med.onnx'
+    try{
+      const raw=await processAudio(join(piper,'piper.exe'),['--model',join(piper,voice),'--espeak_data',join(piper,'espeak-ng-data'),'--output_raw','--length_scale',String(1/speed)],
+        Buffer.from(message.replace(/[\r\n]+/g,' ')+'\n','utf8'),AbortSignal.timeout(20000),4*1024*1024)
+      if(raw.length>=2048&&raw.length%2===0)return waveFile(raw,22050)
+    }catch{/* Keep local speech available if a neural asset is missing or fails. */}
     const audio=await processAudio(join(this.root,'espeak','espeak-ng.exe'),
       ['--path=.','--stdin','--stdout','-b','1','-v',lang==='ta'?'ta':'en-in','-s',String(Math.round(speed*165))],
       Buffer.from(message,'utf8'),AbortSignal.timeout(10000),4*1024*1024)

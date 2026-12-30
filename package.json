@@ -1,6 +1,6 @@
 {
   "name": "mm-invoice-studio",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "Offline GST billing for M.M Industries",
   "author": "M.M Industries",
   "main": "dist/main.js",
@@ -68,7 +68,17 @@
           "vcomp140.dll",
           "espeak/**/*",
           "*.txt",
-          "*.tar.gz"
+          "*.tar.gz",
+          "piper/*.dll",
+          "piper/piper.exe",
+          "piper/espeak-ng-data/**/*",
+          "piper/lj-med.onnx*",
+          "piper/ta_IN-rasa_female-medium.onnx*",
+          "piper/tamil-MODEL_CARD.txt",
+          "piper/piper-voices-NOTICE.txt",
+          "piper/*-LICENSE.txt",
+          "piper/*-ThirdPartyNotices.txt",
+          "piper/*.tar.gz"
         ]
       }
     ]

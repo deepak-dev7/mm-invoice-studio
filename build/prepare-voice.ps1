@@ -49,6 +49,29 @@ Save-Asset 'https://raw.githubusercontent.com/espeak-ng/espeak-ng/1.52.0/COPYING
 Save-Asset 'https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.8.3/LICENSE' (Join-Path $runtime 'whisper.cpp-LICENSE.txt')
 Save-Asset 'https://raw.githubusercontent.com/openai/whisper/v20240930/LICENSE' (Join-Path $runtime 'whisper-model-LICENSE.txt')
 
+$piper = (New-Item -ItemType Directory -Force (Join-Path $runtime 'piper')).FullName
+$piperZip = Join-Path $cache 'piper_windows_amd64.zip'
+Save-Asset 'https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_windows_amd64.zip' $piperZip 'f3c58906402b24f3a96d92145f58acba6d86c9b5db896d207f78dc80811efcea'
+$piperExtract = Join-Path $cache 'piper-extracted'
+Expand-Archive -Force -LiteralPath $piperZip -DestinationPath $piperExtract
+foreach ($file in @('piper.exe','piper_phonemize.dll','espeak-ng.dll','onnxruntime.dll','onnxruntime_providers_shared.dll')) {
+  Copy-Changed (Join-Path $piperExtract "piper/$file") $piper
+}
+Copy-Item -Force -Recurse (Join-Path $piperExtract 'piper/espeak-ng-data') $piper
+$tamil = 'https://huggingface.co/tinisoft/piper-ta_IN-rasa_female-medium/resolve/89e15edafc8b31e66ddf25f2adbe3bd3f20a9496'
+Save-Asset "$tamil/ta_IN-rasa_female-medium.onnx?download=true" (Join-Path $piper 'ta_IN-rasa_female-medium.onnx') '1befd7c4034429cecf3143d5eab4810b29833420aedb951bef4092779d074d59'
+Save-Asset "$tamil/ta_IN-rasa_female-medium.onnx.json" (Join-Path $piper 'ta_IN-rasa_female-medium.onnx.json') 'e49a5f947bfe64bc232d9f900a163b3b771b812780fd8efe0d411a3d8f4b4ee2'
+Save-Asset "$tamil/README.md" (Join-Path $piper 'tamil-MODEL_CARD.txt')
+$english = 'https://huggingface.co/rhasspy/piper-voices/resolve/b35e8d70c72a6e090b48d2886a80bce91d8a9593/en/en_US/ljspeech/medium'
+Save-Asset "$english/en_US-ljspeech-medium.onnx?download=true" (Join-Path $piper 'lj-med.onnx') '6f52a751e2349abe7a76735eb09dc1875298c77ea2342ffd2fef79ff81b87f22'
+Save-Asset "$english/en_US-ljspeech-medium.onnx.json" (Join-Path $piper 'lj-med.onnx.json') '141d612cc0a95ed7efc1ca936b845c2364967f2e9217c5dbfcf69fc4d6c65860'
+Save-Asset 'https://codeload.github.com/rhasspy/piper/tar.gz/refs/tags/2023.11.14-2' (Join-Path $piper 'piper-source.tar.gz')
+Save-Asset 'https://codeload.github.com/rhasspy/piper-phonemize/tar.gz/fccd4f335aa68ac0b72600822f34d84363daa2bf' (Join-Path $piper 'piper-phonemize-source.tar.gz')
+Save-Asset 'https://codeload.github.com/rhasspy/espeak-ng/tar.gz/0f65aa301e0d6bae5e172cc74197d32a6182200f' (Join-Path $piper 'piper-espeak-source.tar.gz')
+Save-Asset 'https://raw.githubusercontent.com/microsoft/onnxruntime/v1.14.1/LICENSE' (Join-Path $piper 'onnxruntime-LICENSE.txt')
+Save-Asset 'https://raw.githubusercontent.com/microsoft/onnxruntime/v1.14.1/ThirdPartyNotices.txt' (Join-Path $piper 'onnxruntime-ThirdPartyNotices.txt')
+Copy-Changed (Join-Path $PSScriptRoot 'piper-voices-NOTICE.txt') $piper
+
 if (!$VcRuntime) { $VcRuntime = Join-Path $env:WINDIR 'System32' }
 foreach ($file in @('msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll','vcomp140.dll')) {
   $source = Join-Path $VcRuntime $file
@@ -58,4 +81,5 @@ foreach ($file in @('msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll','vcom
   }
   Copy-Changed $source $runtime
   if ($file -ne 'vcomp140.dll') { Copy-Changed $source $engine }
+  Copy-Changed $source $piper
 }
