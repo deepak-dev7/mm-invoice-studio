@@ -78,12 +78,17 @@ async function run(){
     await page.getByRole('checkbox',{name:'Read responses aloud',exact:true}).uncheck()
     await page.getByText('Voice settings',{exact:true}).click()
     const phrase=samples.subarray(3200,3200+length)
-    const extended=new Int16Array(5*(length+3200))
-    for(let i=0;i<5;i++)extended.set(phrase,i*(length+3200))
+    const repeats=Math.max(2,Math.floor(17*16000/(length+3200)))
+    const extended=new Int16Array(repeats*(length+3200))
+    for(let i=0;i<repeats;i++)extended.set(phrase,i*(length+3200))
     await audioStream(extended,0.35)
     await page.getByRole('button',{name:'Start microphone',exact:true}).click()
-    await page.waitForFunction(()=>document.querySelector('#voice-panel [role=status]')?.textContent==='Listening'&&
-      document.querySelector('#voice-panel textarea')?.value,{},{timeout:25000})
+    try{
+      await page.waitForFunction(()=>document.querySelector('#voice-panel [role=status]')?.textContent==='Listening'&&
+        document.querySelector('#voice-panel textarea')?.value,{},{timeout:25000})
+    }catch(error){
+      throw Error(await page.locator('#voice-panel').innerText(),{cause:error})
+    }
     await page.getByRole('button',{name:'Cancel',exact:true}).click()
     await audioStream(samples,0.35)
     await page.getByRole('button',{name:'Start microphone',exact:true}).click()
